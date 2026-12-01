@@ -6,6 +6,30 @@
   command = "npm run build"
   publish = "dist"
 
+# Risorse per agenti annunciate sulla home (RFC 8288).
+[[headers]]
+  for = "/"
+  [headers.values]
+    Link = '''</llms.txt>; rel="describedby"; type="text/plain", </.well-known/agent-skills/index.json>; rel="describedby"; type="application/json", <https://github.com/MakhBeth/pivella/blob/main/mcp/README.md>; rel="service-doc"'''
+
+[[headers]]
+  for = "/.well-known/*"
+  [headers.values]
+    Access-Control-Allow-Origin = "*"
+
+# ARD: il nome attuale del manifest è ard.json, ai-catalog.json quello precedente.
+[[redirects]]
+  from = "/.well-known/ard.json"
+  to = "/.well-known/ai-catalog.json"
+  status = 200
+
+# I file .well-known che non esistono devono rispondere 404, non la SPA:
+# altrimenti gli agenti ricevono HTML con stato 200 al posto dei metadati.
+[[redirects]]
+  from = "/.well-known/*"
+  to = "/404.html"
+  status = 404
+
 [[redirects]]
   from = "/*"
   to = "/index.html"

@@ -1,0 +1,24 @@
+{
+  "specVersion": "0.9",
+  "host": {
+    "displayName": "Pivella",
+    "identifier": "pivella.it",
+    "documentationUrl": "https://github.com/MakhBeth/pivella/blob/main/mcp/README.md"
+  },
+  "entries": [
+    {
+      "identifier": "urn:air:pivella.it:pivella:skill",
+      "displayName": "Pivella",
+      "type": "application/agent-skills+md",
+      "url": "https://pivella.it/.well-known/agent-skills/pivella/SKILL.md",
+      "description": "Read and draft data in Pivella, the free open source web app for Italian freelancers in regime forfettario. Works locally through the pivella-mcp server or WebMCP in the browser; every change is a proposal the user confirms in the app.",
+      "tags": ["regime forfettario", "partita IVA", "fatture", "invoicing", "taxes"],
+      "representativeQueries": [
+        "how much did I invoice this year and how far am I from the 85k forfettario threshold",
+        "which of my Pivella invoices are still unpaid",
+        "draft an invoice to a client for 10 days of consulting",
+        "quali scadenze fiscali devo pagare questo mese"
+      ]
+    }
+  ]
+}
