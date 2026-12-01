@@ -906,7 +906,8 @@ export function Impostazioni({ setShowModal, setEditingCliente, handleExport }: 
           {webMcpStatus === 'unsupported' ? 'WebMCP non è disponibile in questo browser. Puoi continuare a usare il server MCP locale.'
             : webMcpStatus === 'active' ? 'Attivo per il profilo selezionato. Mantieni Pivella aperta mentre usi l’assistente.'
             : webMcpStatus === 'starting' ? 'Attivazione in corso…'
-            : webMcpStatus === 'error' ? 'Impossibile attivare WebMCP. Disattiva e riattiva per riprovare.' : 'Disattivato.'}
+            : webMcpStatus === 'error' ? 'Impossibile attivare WebMCP. Disattiva e riattiva per riprovare.'
+            : 'Disattivato. L’assistente vede solo uno strumento informativo, senza i tuoi dati.'}
         </p>
         {webMcpError && <p role="alert">{webMcpError}</p>}
       </div>

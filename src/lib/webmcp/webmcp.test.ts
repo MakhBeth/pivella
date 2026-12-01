@@ -4,7 +4,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { IndexedDBManager } from '../db/IndexedDBManager';
 import { DB_NAME, DEFAULT_CONFIG, STORES, WEBMCP_PROPOSALS_STORE } from '../constants/fiscali';
 import { BrowserDataSource } from './browserDataSource';
-import { registerBrowserTools, type BrowserTool, type ModelContext } from './register';
+import { registerBrowserTools, registerInfoTool, type BrowserTool, type ModelContext } from './register';
 import type { NewProposal } from '../sync/proposals';
 import type { Proposal } from '../sync/schema';
 
@@ -242,4 +242,30 @@ test('registration errors and cleanup during async registration leave no callabl
   cancelled.cleanup();
   await cancelled.ready;
   assert.equal(another.registered.size, 0);
+});
+
+for (const legacy of [false, true]) test(`the always-on info tool exposes no user data and reports whether data tools are active (${legacy ? 'legacy' : 'draft'})`, async () => {
+  const { model, registered } = fakeModel(legacy);
+  let attivi = false;
+  const info = registerInfoTool(model, () => attivi);
+  await info.ready;
+  assert.deepEqual([...registered.keys()], ['get_pivella_info']);
+  const tool = registered.get('get_pivella_info')!;
+  assert.equal(tool.annotations.readOnlyHint, true);
+  const off = await tool.execute({}) as { strumentiDatiAttivi: boolean; messaggio: string };
+  assert.equal(off.strumentiDatiAttivi, false);
+  assert.match(off.messaggio, /Impostazioni > Assistente nel browser/);
+  attivi = true;
+  const on = await tool.execute({}) as { strumentiDatiAttivi: boolean; messaggio: string };
+  assert.equal(on.strumentiDatiAttivi, true);
+  assert.match(on.messaggio, /propose_fattura/);
+  info.cleanup();
+  assert.equal(registered.size, 0);
+});
+
+test('a refused info tool registration rejects without throwing and cleanup stays safe', async () => {
+  const model: ModelContext = { registerTool: () => { throw new Error('Registration refused'); }, unregisterTool: () => { throw new Error('Not registered'); } };
+  const info = registerInfoTool(model, () => false);
+  await assert.rejects(info.ready, /Registration refused/);
+  info.cleanup();
 });
