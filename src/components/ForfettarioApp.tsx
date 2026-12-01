@@ -1,4 +1,4 @@
-import { useState, lazy, Suspense, useRef, useEffect, useCallback } from "react";
+import { useState, lazy, Suspense, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import {
   Settings,
   FileText,
@@ -20,15 +20,14 @@ import { LoadingSpinner } from "./shared/LoadingSpinner";
 import { useDesignStyle } from "./shared/DesignStyleSwitch";
 import { UserSelector } from "./shared/UserSelector";
 import { parseFatturaXML, extractXmlFromZip } from "../lib/utils/xmlParsing";
-import { processBatchXmlFiles } from "../lib/utils/batchImport";
+import { processBatchXmlFiles, salvaImportXml } from "../lib/utils/batchImport";
 import { conStoricoTariffe, getStoricoTariffe } from "../lib/utils/tariffe";
 import { validaDeduzioneInpsConfig } from "../lib/utils/deduzioneInps";
-import {
-  extractEmittenteFromXml,
-  autoPopulateConfig,
-} from "../lib/utils/configAutoPopulate";
+import { autoPopulateConfig } from "../lib/utils/configAutoPopulate";
+import { validaCampiCedenteBackup } from "../lib/cedentePersistenza";
 import type { Cliente, Fattura, ImportSummary, WorkLog } from "../types";
 import { MISC_CLIENT_ID } from "../types";
+import { pubblicaPerProfiloAttivo, useProfiloAttivo } from "../hooks/useProfiloAttivo";
 import { useRoute, type Route } from "../hooks/useRoute";
 import "@fontsource/dm-sans/400.css";
 import "@fontsource/dm-sans/500.css";
@@ -154,6 +153,7 @@ function ForfettarioAppInner() {
     updateWorkLog,
     config,
     setConfig,
+    currentUserId,
   } = useApp();
 
   // Initialize design style on app load
@@ -176,6 +176,11 @@ function ForfettarioAppInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [showModal, setShowModal] = useState<string | null>(null);
+  const profiloAttivo = useProfiloAttivo(currentUserId);
+  const profiloCaricato = currentUserId !== null && config.userId === currentUserId;
+  useLayoutEffect(() => {
+    setShowModal(modal => modal === 'upload-fattura' || modal === 'batch-upload-fattura' || modal === 'upload-zip' || modal === 'import-summary' || modal === 'import' ? null : modal);
+  }, [currentUserId]);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [annoSelezionato, setAnnoSelezionato] = useState<number>(
     new Date().getFullYear(),
@@ -299,98 +304,79 @@ function ForfettarioAppInner() {
   // Check if current page is in the "Altro" menu
   const isAltroPageActive = ["fattura-cortesia", "scadenze", "simulatore"].includes(currentPage);
 
-  // Upload handlers
-  const saveImport = async (
-    result: Awaited<ReturnType<typeof processBatchXmlFiles>>,
-    firstXml: string | undefined,
-  ) => {
-    for (const cliente of result.newClienti) await addCliente(cliente);
-    for (const fattura of result.newFatture) await addFattura(fattura);
-    for (const fattura of result.enrichedFatture) await updateFattura(fattura);
-    if (firstXml) {
-      const extractedData = extractEmittenteFromXml(firstXml);
-      const configUpdates = extractedData ? autoPopulateConfig(extractedData, config) : null;
-      if (configUpdates) setConfig({ ...config, ...configUpdates });
-      return Boolean(configUpdates);
-    }
-    return false;
-  };
-
-  const handleFatturaUpload = async (file: File) => {
-    const text = await file.text();
-    const result = await processBatchXmlFiles([{ name: file.name, content: text }], fatture, clienti, parseFatturaXML, null, undefined, config.valute);
-    const { summary } = result;
-    if (summary.failed > 0) { showToast(summary.failedFiles[0]?.error || 'Errore parsing XML', 'error'); return; }
-    const configAggiornata = await saveImport(result, text);
-    setShowModal(null);
-    const avvisoRighe = summary.righeNonImportate[0] ? ` Righe non importate: ${summary.righeNonImportate[0].motivo}.` : '';
-    if (summary.enriched > 0) showToast('Fattura già presente: righe aggiunte.');
-    else if (summary.duplicates > 0) showToast(`Fattura già presente.${avvisoRighe}`);
-    else showToast(`${configAggiornata ? 'Fattura caricata! Impostazioni aggiornate automaticamente.' : 'Fattura caricata!'}${avvisoRighe}`);
-  };
-
-  const handleBatchUpload = async (files: FileList) => {
-    if (!files || files.length === 0) return;
-
+  type FileXml = { name: string; content: string };
+  const importaXml = async (leggi: () => Promise<FileXml[]>, tipo: 'singolo' | 'batch' | 'zip') => {
+    const profilo = profiloAttivo.current;
+    if (!profiloCaricato || !profilo || profilo.userId !== currentUserId) return;
+    const { signal } = profilo;
     try {
-      const xmlFiles: Array<{ name: string; content: string }> = [];
-      for (let i = 0; i < files.length; i++) {
-        const content = await files[i].text();
-        xmlFiles.push({ name: files[i].name, content });
-      }
-
-      const result = await processBatchXmlFiles(xmlFiles, fatture, clienti, parseFatturaXML, null, undefined, config.valute);
-
-      await saveImport(result, xmlFiles[0]?.content);
-
-      setShowModal("import-summary");
-      setImportSummary(result.summary);
-    } catch (error: any) {
-      console.error("Batch upload error:", error);
-      showToast(
-        "Errore import batch: " + (error?.message || "errore sconosciuto"),
-        "error",
-      );
-    }
-  };
-
-  const handleZipUpload = async (file: File) => {
-    try {
-      const xmlFiles = await extractXmlFromZip(file);
-      if (xmlFiles.length === 0) {
-        showToast("Nessun file XML trovato nel ZIP", "error");
+      const xmlFiles = await leggi();
+      if (!xmlFiles.length) {
+        if (!signal.aborted && tipo === 'zip') showToast('Nessun file XML trovato nel ZIP', 'error');
         return;
       }
-
       const result = await processBatchXmlFiles(xmlFiles, fatture, clienti, parseFatturaXML, null, undefined, config.valute);
-
-      await saveImport(result, xmlFiles[0]?.content);
-
-      setShowModal("import-summary");
-      setImportSummary(result.summary);
-    } catch (error: any) {
-      showToast(
-        "Errore caricamento ZIP: " + (error?.message || "errore sconosciuto"),
-        "error",
-      );
+      const { summary } = result;
+      if (tipo === 'singolo' && summary.failed > 0) {
+        if (!signal.aborted) showToast(summary.failedFiles[0]?.error || 'Errore parsing XML', 'error');
+        return;
+      }
+      // Questi callback sono quelli del render di partenza e salvano sotto il suo userId.
+      await salvaImportXml(result, { addCliente, addFattura, updateFattura }, signal, () => {
+        if (result.cedentiValidi.length) {
+          setConfig(current => {
+            if (signal.aborted || current.userId !== profilo.userId) return current;
+            const update = autoPopulateConfig(result.cedentiValidi, current);
+            return update ? { ...current, ...update } : current;
+          });
+        }
+        if (tipo !== 'singolo') {
+          setShowModal('import-summary');
+          setImportSummary(summary);
+          return;
+        }
+        setShowModal(null);
+        const avvisoRighe = summary.righeNonImportate[0] ? ` Righe non importate: ${summary.righeNonImportate[0].motivo}.` : '';
+        if (summary.enriched > 0) showToast('Fattura già presente: righe aggiunte.');
+        else if (summary.duplicates > 0) showToast(`Fattura già presente.${avvisoRighe}`);
+        else showToast(`Fattura caricata!${avvisoRighe}`);
+      });
+    } catch (error: unknown) {
+      console.error('Errore caricamento fatture:', error);
+      if (signal.aborted) return;
+      const messaggio = error instanceof Error ? error.message : 'errore sconosciuto';
+      const etichetta = tipo === 'zip' ? 'Errore caricamento ZIP' : tipo === 'batch' ? 'Errore import batch' : 'Errore caricamento fattura';
+      showToast(`${etichetta}: ${messaggio}`, 'error');
     }
   };
 
+  const handleFatturaUpload = (file: File) => importaXml(async () => [{ name: file.name, content: await file.text() }], 'singolo');
+  const handleBatchUpload = (files: FileList) => importaXml(async () => {
+    const xmlFiles: FileXml[] = [];
+    for (const file of Array.from(files)) xmlFiles.push({ name: file.name, content: await file.text() });
+    return xmlFiles;
+  }, 'batch');
+  const handleZipUpload = (file: File) => importaXml(() => extractXmlFromZip(file), 'zip');
+
   const handleImport = async (file: File) => {
+    const profilo = profiloAttivo.current;
+    if (!profiloCaricato || !profilo || profilo.userId !== currentUserId) return;
+    const { signal } = profilo;
     try {
       const text = await file.text();
+      if (signal.aborted) return;
       const data = JSON.parse(text);
       const erroreConfig = Array.isArray(data?.config)
         ? data.config.map((c: unknown) => typeof c === 'object' && c !== null ? validaDeduzioneInpsConfig(c as Record<string, unknown>) : 'config non valida').find(Boolean)
         : null;
-      if (erroreConfig) {
-        showToast(`Backup non valido: ${erroreConfig}`, "error");
+      const erroreBackup = erroreConfig || validaCampiCedenteBackup(data);
+      if (erroreBackup) {
+        showToast(`Backup non valido: ${erroreBackup}`, "error");
         return;
       }
-      await importData(data);
-      setShowModal(null);
-    } catch (error) {
-      showToast("Errore import", "error");
+      await pubblicaPerProfiloAttivo(signal, importData(data), () => setShowModal(null));
+    } catch {
+      if (!signal.aborted) showToast("Errore import", "error");
     }
   };
 
@@ -581,7 +567,7 @@ function ForfettarioAppInner() {
 
         <main id="main-content" className="main-content">
           <ProposteBanner showLink={currentPage !== "impostazioni"} />
-          <Suspense fallback={<LoadingSpinner />}>
+          {profiloCaricato || currentPage === "guida" ? <Suspense fallback={<LoadingSpinner />}>
             {currentPage === "dashboard" && (
               <Dashboard
                 annoSelezionato={annoSelezionato}
@@ -594,7 +580,8 @@ function ForfettarioAppInner() {
                 setShowModal={setShowModal}
                 setEditingFattura={setEditingFattura}
                 onOpenCortesia={(id) => {
-                  requestCortesiaFor(id);
+                  if (!profiloCaricato || !currentUserId) return;
+                  requestCortesiaFor(currentUserId, id);
                   setCurrentPage("fattura-cortesia");
                 }}
               />
@@ -609,7 +596,7 @@ function ForfettarioAppInner() {
               />
             )}
 
-            {currentPage === "fattura-cortesia" && <FatturaCortesia />}
+            {currentPage === "fattura-cortesia" && <FatturaCortesia key={currentUserId} />}
 
             {currentPage === "scadenze" && <Scadenze />}
 
@@ -626,12 +613,12 @@ function ForfettarioAppInner() {
                 handleExport={exportData}
               />
             )}
-          </Suspense>
+          </Suspense> : <LoadingSpinner />}
         </main>
 
         {/* MODALS - Lazy loaded, rendered only when open */}
-        <Suspense fallback={null}>
-          {showModal === "upload-fattura" && (
+        {profiloCaricato && <Suspense fallback={null}>
+          {profiloCaricato && showModal === "upload-fattura" && (
             <UploadFatturaModal
               isOpen={true}
               onClose={() => setShowModal(null)}
@@ -639,7 +626,7 @@ function ForfettarioAppInner() {
             />
           )}
 
-          {showModal === "batch-upload-fattura" && (
+          {profiloCaricato && showModal === "batch-upload-fattura" && (
             <BatchUploadModal
               isOpen={true}
               onClose={() => setShowModal(null)}
@@ -647,7 +634,7 @@ function ForfettarioAppInner() {
             />
           )}
 
-          {showModal === "upload-zip" && (
+          {profiloCaricato && showModal === "upload-zip" && (
             <UploadZipModal
               isOpen={true}
               onClose={() => setShowModal(null)}
@@ -655,7 +642,7 @@ function ForfettarioAppInner() {
             />
           )}
 
-          {showModal === "import-summary" && (
+          {profiloCaricato && showModal === "import-summary" && (
             <ImportSummaryModal
               isOpen={true}
               onClose={() => setShowModal(null)}
@@ -673,6 +660,7 @@ function ForfettarioAppInner() {
                 if (!newCliente.nome) return;
 
                 await addCliente({
+                  ...newCliente,
                   id: Date.now().toString(),
                   nome: newCliente.nome,
                   piva: newCliente.piva || "",
@@ -843,7 +831,7 @@ function ForfettarioAppInner() {
               initialTab={selectedScadenzeDate ? "scadenze" : "lavoro"}
             />
           )}
-        </Suspense>
+        </Suspense>}
 
         {toast && <Toast toast={toast} />}
       </div>

@@ -14,7 +14,7 @@ const config: Config = {
   valute: [{ codice: 'EUR', simbolo: '€' }, { codice: 'GBP', simbolo: '£' }],
   emittente: { codiceFiscale: 'RSSMRA80A01H501U', nome: 'Mario', cognome: 'Rossi', indirizzo: 'Via', numeroCivico: '1', cap: '00100', comune: 'Roma', provincia: 'RM', nazione: 'IT' },
 };
-const clienti: Cliente[] = [{ id: 'c1', userId: 'u1', nome: 'Acme Srl' }];
+const clienti: Cliente[] = [{ id: 'c1', userId: 'u1', nome: 'Acme Srl', indirizzo: 'Via Milano', cap: '20100', comune: 'Milano', nazione: 'IT' }];
 const fatture: Fattura[] = [
   { id: 'f1', userId: 'u1', clienteId: 'c1', clienteNome: 'Acme Srl', data: '2026-09-01', importo: 100, incassato: false },
   { id: 'f2', userId: 'u1', clienteId: 'c1', clienteNome: 'Acme Srl', data: '2026-09-01', dataIncasso: '2026-09-01', importo: 100 },
@@ -93,7 +93,7 @@ test('fattura: rejects special clients and unknown clients', () => {
 });
 
 test('fattura: nuovoCliente needs a denominazione', () => {
-  assert.deepEqual(fieldsOf(() => validateProposalPayload('fattura', { nuovoCliente: { partitaIva: '1' }, data: '2026-09-10', righe }, ctx)), ['nuovoCliente.denominazione']);
+  assert.deepEqual(fieldsOf(() => validateProposalPayload('fattura', { nuovoCliente: { partitaIva: '1', indirizzo: 'Via Roma', cap: '00100', comune: 'Roma', nazione: 'IT' }, data: '2026-09-10', righe }, ctx)), ['nuovoCliente.denominazione']);
 });
 
 test('fattura: rejects when the issuer is not configured', () => {
@@ -232,4 +232,13 @@ test('validateFatturaRighe rejects empty, negative, non-finite and malformed lin
 test('validateFatturaRighe keeps only the three known fields', () => {
   const out = validateFatturaRighe([{ descrizione: 'A', quantita: 1, prezzoUnitario: 10, extra: true }]);
   assert.deepEqual(out, { ok: true, righe: [{ descrizione: 'A', quantita: 1, prezzoUnitario: 10 }] });
+});
+
+
+test('fattura: shared XML validation accepts denomination-only and pinpoints incomplete customer seats', () => {
+  const payload = { clienteId: 'c1', data: '2026-09-10', righe };
+  const ditta = { ...config, emittente: { ...config.emittente!, denominazione: 'Studio', nome: '', cognome: '', numeroCivico: '', provincia: '' } };
+  assert.equal(validateProposalPayload('fattura', payload, { ...ctx, config: ditta }).clienteId, 'c1');
+  assert.deepEqual(fieldsOf(() => validateProposalPayload('fattura', payload, { ...ctx, clienti: [{ ...clienti[0], indirizzo: '', cap: 'ABC', nazione: undefined }] })), ['cliente.indirizzo', 'cliente.cap', 'cliente.nazione']);
+  assert.deepEqual(fieldsOf(() => validateProposalPayload('fattura', { data: payload.data, righe, nuovoCliente: { denominazione: 'Nuova', comune: 'Roma', cap: '00100', nazione: 'IT' } }, ctx)), ['nuovoCliente.indirizzo']);
 });

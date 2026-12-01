@@ -101,7 +101,7 @@ export function EditClienteModal({ isOpen, onClose, cliente, setCliente, onUpdat
         </div>
         <div className="input-group">
           <label className="input-label">Nazione</label>
-          <input type="text" className="input-field" value={cliente.nazione || 'IT'} onChange={(e) => setCliente({ ...cliente, nazione: e.target.value.toUpperCase() })} placeholder="IT" maxLength={2} />
+          <input type="text" className="input-field" value={cliente.nazione ?? ''} onChange={(e) => setCliente({ ...cliente, nazione: e.target.value.toUpperCase() })} placeholder="IT" maxLength={2} />
         </div>
 
         <div className="input-group">

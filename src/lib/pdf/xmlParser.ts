@@ -3,11 +3,15 @@
  * Adapted from digital-invoice-to-pdf for browser use
  */
 
-import type { Invoice, Company, Line, Installment, Payment, TaxSummary } from './types';
+import type { Invoice, Company, Line, Installment, TaxSummary } from './types';
+import { cedentePerCortesia, pagamentoPerCortesia } from '../fatturaDocumento';
+import { cedenteFromXml, pagamentiFromXml, figlioXml, figliXml } from '../xml/cedenteFromXml';
+import { riepilogoMonetarioDaXml } from '../xml/riepilogoMonetarioXml';
+import { normalizzaDataXml, parseDateLocal } from '../utils/dateHelpers';
 
-// Helper to safely get text content from a node
-function getText(parent: Element | Document, selector: string): string | undefined {
-  const el = parent.querySelector(selector);
+// I valori dei blocchi non condivisi col cedente mantengono le regole del parser PDF.
+function getText(parent: Element | Document, tag: string): string | undefined {
+  const el = parent.getElementsByTagNameNS('*', tag)[0];
   return el?.textContent?.trim() || undefined;
 }
 
@@ -29,13 +33,13 @@ function parseCompany(companyEl: Element | null): Company {
 
   const name = denominazione || [nome, cognome].filter(Boolean).join(' ') || undefined;
 
-  const vat = getText(companyEl, 'IdFiscaleIVA IdCodice') ||
-              getText(companyEl, 'CodiceFiscale') || '';
+  const iva = companyEl.getElementsByTagNameNS('*', 'IdFiscaleIVA')[0];
+  const vat = (iva && getText(iva, 'IdCodice')) || getText(companyEl, 'CodiceFiscale') || '';
 
   const company: Company = { vat, name };
 
   // Sede (address)
-  const sede = companyEl.querySelector('Sede');
+  const sede = figlioXml(companyEl, 'Sede');
   if (sede) {
     company.office = {
       address: getText(sede, 'Indirizzo'),
@@ -48,7 +52,7 @@ function parseCompany(companyEl: Element | null): Company {
   }
 
   // Contatti
-  const contatti = companyEl.querySelector('Contatti');
+  const contatti = figlioXml(companyEl, 'Contatti');
   if (contatti) {
     company.contacts = {
       tel: getText(contatti, 'Telefono'),
@@ -73,23 +77,24 @@ function parseLine(lineEl: Element): Line {
 
 // Parse installment (body) from XML element
 function parseInstallment(bodyEl: Element): Installment {
-  const generalData = bodyEl.querySelector('DatiGenerali DatiGeneraliDocumento');
-  const beniServizi = bodyEl.querySelector('DatiBeniServizi');
-  const pagamento = bodyEl.querySelector('DatiPagamento DettaglioPagamento');
-  const riepilogo = bodyEl.querySelector('DatiBeniServizi DatiRiepilogo');
+  const generalData = figlioXml(figlioXml(bodyEl, 'DatiGenerali'), 'DatiGeneraliDocumento');
+  const beniServizi = figlioXml(bodyEl, 'DatiBeniServizi');
+  const [payment, ...otherPayments] = pagamentiFromXml(bodyEl).map(pagamentoPerCortesia);
+  const riepilogo = figlioXml(beniServizi, 'DatiRiepilogo');
+  const importi = riepilogoMonetarioDaXml(bodyEl);
 
   // Parse lines
-  const lineElements = beniServizi?.querySelectorAll('DettaglioLinee') || [];
-  const lineElementsArray = Array.from(lineElements);
+  const lineElementsArray = figliXml(beniServizi, 'DettaglioLinee');
   const lines: Line[] = lineElementsArray.map(parseLine);
+  const riepilogoConIva = Boolean(importi?.imposta || getNumber(riepilogo || bodyEl, 'Imposta') || lines.some(line => line.tax));
 
   // Detect multi-currency: check AltriDatiGestionali with TipoDato=VALUTA
   // When present, the XML amounts are in EUR but the original amounts are in foreign currency.
-  // For the courtesy invoice (PDF), we want to show the original foreign currency amounts.
+  // Keep the document currency when its VAT has no equivalent in the original currency.
   let foreignCurrency: string | null = null;
-  lineElementsArray.forEach((lineEl, idx) => {
-    const altriDatiEls = lineEl.querySelectorAll('AltriDatiGestionali');
-    for (const dati of Array.from(altriDatiEls)) {
+  (riepilogoConIva ? [] : lineElementsArray).forEach((lineEl, idx) => {
+    const altriDatiEls = figliXml(lineEl, 'AltriDatiGestionali');
+    for (const dati of altriDatiEls) {
       const tipoDato = getText(dati, 'TipoDato');
       if (tipoDato === 'VALUTA') {
         const refText = getText(dati, 'RiferimentoTesto') || '';
@@ -109,62 +114,32 @@ function parseInstallment(bodyEl: Element): Installment {
   // Parse tax summary
   const taxSummary: TaxSummary = {
     taxPercentage: getNumber(riepilogo || bodyEl, 'AliquotaIVA'),
-    taxAmount: getNumber(riepilogo || bodyEl, 'Imposta'),
-    paymentAmount: getNumber(riepilogo || bodyEl, 'ImponibileImporto'),
+    taxAmount: importi?.imposta ?? getNumber(riepilogo || bodyEl, 'Imposta'),
+    paymentAmount: importi?.imponibile ?? getNumber(riepilogo || bodyEl, 'ImponibileImporto'),
     legalRef: getText(riepilogo || bodyEl, 'RiferimentoNormativo'),
   };
 
-  // Parse payment
-  let payment: Payment | undefined;
-  if (pagamento) {
-    payment = {
-      amount: getNumber(pagamento, 'ImportoPagamento'),
-      iban: getText(pagamento, 'IBAN'),
-      method: getText(pagamento, 'ModalitaPagamento'),
-      bank: getText(pagamento, 'IstitutoFinanziario'),
-    };
-    const dataScadenza = getText(pagamento, 'DataScadenzaPagamento');
-    if (dataScadenza) {
-      payment.regularPaymentDate = new Date(dataScadenza);
-    }
-  }
-
   // Parse date
   const dataStr = getText(generalData || bodyEl, 'Data');
-  const issueDate = dataStr ? new Date(dataStr) : new Date();
+  const issueDate = dataStr ? parseDateLocal(normalizzaDataXml(dataStr) ?? dataStr) : new Date();
 
-  // Parse bollo (stamp duty)
-  const bolloStr = getText(generalData || bodyEl, 'DatiBollo ImportoBollo');
-  const stampDuty = bolloStr ? parseFloat(bolloStr) : undefined;
-
-  // Determine currency and totals
-  // If foreign currency detected, use original amounts; otherwise use XML EUR amounts
-  let currency = getText(generalData || bodyEl, 'Divisa') || 'EUR';
-  let totalAmount: number;
-
-  if (foreignCurrency) {
-    currency = foreignCurrency;
-    // Recalculate totals from foreign currency line amounts
-    const foreignTotal = lines.reduce((sum, l) => sum + l.amount, 0);
-    totalAmount = foreignTotal;
-    taxSummary.paymentAmount = foreignTotal;
-    if (payment) {
-      payment.amount = foreignTotal;
-    }
-  } else {
-    totalAmount = getNumber(generalData || bodyEl, 'ImportoTotaleDocumento') ||
-                  (payment?.amount) ||
-                  lines.reduce((sum, l) => sum + l.amount, 0);
+  // Le righe Pivella in valuta originale non usano le cifre del riepilogo EUR.
+  const currency = foreignCurrency ?? importi?.divisa ?? getText(generalData || bodyEl, 'Divisa') ?? 'EUR';
+  const importiInValuta = currency === importi?.divisa ? importi : undefined;
+  const totalAmount = importiInValuta?.totale ?? lines.reduce((sum, l) => sum + l.amount, 0);
+  if (foreignCurrency && !importiInValuta) {
+    taxSummary.paymentAmount = totalAmount;
+    taxSummary.taxAmount = 0;
   }
 
   // Parse causale (can be multiple)
-  const causaleEls = generalData?.querySelectorAll('Causale') || [];
-  const description = Array.from(causaleEls).map(el => el.textContent).join(' ').trim() || undefined;
+  const causaleEls = figliXml(generalData, 'Causale');
+  const description = causaleEls.map(el => el.textContent).join(' ').trim() || undefined;
 
   // Parse attachments
-  const allegatoEls = bodyEl.querySelectorAll('Allegati');
+  const allegatoEls = figliXml(bodyEl, 'Allegati');
   const attachments = allegatoEls.length > 0
-    ? Array.from(allegatoEls).map(el => ({
+    ? allegatoEls.map(el => ({
         name: getText(el, 'NomeAttachment') || '',
         description: getText(el, 'DescrizioneAttachment') || '',
       }))
@@ -179,7 +154,9 @@ function parseInstallment(bodyEl: Element): Installment {
     lines,
     taxSummary,
     payment,
-    stampDuty,
+    ...(otherPayments.length ? { otherPayments } : {}),
+    rounding: importiInValuta?.arrotondamento,
+    stampDuty: importi?.bollo,
     attachments,
   };
 }
@@ -187,28 +164,27 @@ function parseInstallment(bodyEl: Element): Installment {
 /**
  * Parse FatturaPA XML string into Invoice structure
  */
-export function parseXmlToInvoice(xmlContent: string): Invoice {
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(xmlContent, 'text/xml');
+export function parseXmlToInvoice(xmlContent: string, parseDocument = (xml: string) => new DOMParser().parseFromString(xml, 'text/xml')): Invoice {
+  const doc = parseDocument(xmlContent);
 
   // Check for parse errors
-  const parseError = doc.querySelector('parsererror');
+  const parseError = doc.getElementsByTagName('parsererror')[0];
   if (parseError) {
     throw new Error('Errore parsing XML: ' + parseError.textContent);
   }
 
   // Get header
-  const header = doc.querySelector('FatturaElettronicaHeader');
+  const header = figlioXml(doc.documentElement, 'FatturaElettronicaHeader');
 
   // Parse companies
-  const invoicer = parseCompany(header?.querySelector('CedentePrestatore') || null);
-  const invoicee = parseCompany(header?.querySelector('CessionarioCommittente') || null);
-  const thirdPartyEl = header?.querySelector('TerzoIntermediarioOSoggettoEmittente');
+  const invoicer = cedentePerCortesia(cedenteFromXml(doc.documentElement));
+  const invoicee = parseCompany(figlioXml(header, 'CessionarioCommittente') || null);
+  const thirdPartyEl = figlioXml(header, 'TerzoIntermediarioOSoggettoEmittente');
   const thirdParty = thirdPartyEl ? parseCompany(thirdPartyEl) : undefined;
 
   // Parse body (installments)
-  const bodyElements = doc.querySelectorAll('FatturaElettronicaBody');
-  const installments = Array.from(bodyElements).map(parseInstallment);
+  const bodyElements = figliXml(doc.documentElement, 'FatturaElettronicaBody');
+  const installments = bodyElements.map(parseInstallment);
 
   // If no body found, try to create one from the root
   if (installments.length === 0) {
@@ -229,7 +205,7 @@ export function parseXmlToInvoice(xmlContent: string): Invoice {
 export function validateInvoice(invoice: Invoice): string[] {
   const errors: string[] = [];
 
-  if (!invoice.invoicer.name && !invoice.invoicer.vat) {
+  if (!invoice.invoicer.name && !invoice.invoicer.vat && !invoice.invoicer.taxCode) {
     errors.push('Mancano i dati del fornitore');
   }
 

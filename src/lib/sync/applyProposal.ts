@@ -5,6 +5,7 @@
  * Solo l'app applica; il server MCP non passa mai di qui.
  */
 import type { Cliente, Fattura, Scadenza, StoreName, WorkLog } from '../../types';
+import { cedenteDaProfilo } from '../cedente';
 import { conStoricoTariffe } from '../utils/tariffe';
 import { isPending, ProposalNotPendingError } from './proposals';
 import type { Proposal, SyncRecord } from './schema';
@@ -100,6 +101,7 @@ function planFattura(p: FatturaPayload, ctx: PlanContext): ProposalPlan {
     ...(isForeign && p.tassoCambio !== undefined ? { tassoCambio: p.tassoCambio } : {}),
     ...(isForeign ? { dataCambio: p.dataCambio ?? p.data } : {}),
     ...righeDaSalvare(p.righe),
+    cedente: cedenteDaProfilo(ctx.config),
   };
   puts.push({ store: 'fatture', record: fattura });
   return { puts, result: { recordId: fattura.id, numero } };

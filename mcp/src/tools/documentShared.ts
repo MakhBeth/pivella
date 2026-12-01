@@ -2,21 +2,18 @@
 import { homedir } from 'node:os';
 import { isAbsolute } from 'node:path';
 import type { Cliente, Config, Fattura } from '../../../src/types';
-import { DatiEmittenteMancantiError, emittenteMancante, righeOrFallback } from '../../../src/lib/fatturaDocumento';
+import { righeOrFallback } from '../../../src/lib/fatturaDocumento';
 import { DataSourceError } from '../datasource';
 import { documentsDir, resolveCartella } from '../documents';
 import { anno, snapshotOf, validationError, type ToolContext } from './shared';
 
-export interface DocumentoFattura { fattura: Fattura; cliente: Cliente | undefined; config: Config; dir: string; avvisi: string[]; fallbackRighe: boolean }
+export interface DocumentoFattura { fattura: Fattura; cliente: Cliente | undefined; config: Config | null; dir: string; avvisi: string[]; fallbackRighe: boolean }
 
 /** Fattura, cliente, config e cartella di destinazione per i tool genera_*. */
 export async function documentoFattura(ctx: ToolContext, userId: string, fatturaId: string, cartella?: string): Promise<DocumentoFattura> {
   const snap = await snapshotOf(ctx, userId);
   const fattura = snap.fatture.find((f) => f.id === fatturaId);
   if (!fattura) throw new DataSourceError('NOT_FOUND', `Fattura ${fatturaId} inesistente per il profilo ${userId}`, { fatturaId });
-  if (!snap.config) throw new DatiEmittenteMancantiError(emittenteMancante(null));
-  const mancanti = emittenteMancante(snap.config);
-  if (mancanti.length > 0) throw new DatiEmittenteMancantiError(mancanti);
   const cartellaRisolta = cartella !== undefined ? resolveCartella(cartella, homedir()) : undefined;
   if (cartellaRisolta !== undefined && !isAbsolute(cartellaRisolta)) throw validationError('cartella', 'deve essere un percorso assoluto');
   if (cartellaRisolta === undefined && !ctx.syncDir) throw validationError('cartella', 'indica una cartella: il server non conosce la cartella di sync');

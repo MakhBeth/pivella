@@ -27,7 +27,7 @@ async function fixture(t: test.TestContext) {
     ...DEFAULT_CONFIG, id: 'config_u1', userId: 'u1', partitaIva: '01234567890',
     emittente: { codiceFiscale: 'RSSMRA80A01H501U', nome: 'Mario', cognome: 'Rossi', indirizzo: 'Via', numeroCivico: '1', cap: '00100', comune: 'Roma', provincia: 'RM', nazione: 'IT' },
   });
-  await db.put('clienti', { id: 'c1', userId: 'u1', nome: 'Acme' });
+  await db.put('clienti', { id: 'c1', userId: 'u1', nome: 'Acme', indirizzo: 'Via Milano', cap: '20100', comune: 'Milano', nazione: 'IT' });
   await db.put('clienti', { id: 'c2', userId: 'u2', nome: 'Altro profilo' });
   let userId: string | null = 'u1';
   let now = NOW;
@@ -169,7 +169,7 @@ test('concurrent confirmations across connections apply once and assign distinct
 
 test('failure after planning a new client rolls back the client, invoice and proposal together', async t => {
   const f = await fixture(t);
-  const p = await f.ds.addProposal(principal, { ...invoice, payload: { ...invoice.payload, clienteId: undefined, nuovoCliente: { denominazione: 'Nuovo' } } });
+  const p = await f.ds.addProposal(principal, { ...invoice, payload: { ...invoice.payload, clienteId: undefined, nuovoCliente: { denominazione: 'Nuovo', indirizzo: 'Via Milano', cap: '20100', comune: 'Milano', nazione: 'IT' } } });
   const stamp = f.db.stamp.bind(f.db);
   let writes = 0;
   f.db.stamp = record => {
@@ -224,6 +224,23 @@ for (const legacy of [false, true]) test(`WebMCP tools use shared validation and
   registration.cleanup();
   assert.equal(registered.size, 0);
   await assert.rejects(propose.execute({ userId: 'u1', ...invoice.payload }), { name: 'AbortError' });
+});
+
+test('WebMCP list_fatture keeps the saved issuer out of both response and message', async t => {
+  const f = await fixture(t);
+  await f.db.put('fatture', {
+    id: 'f1', userId: 'u1', numero: '1', data: '2026-10-19', clienteId: 'c1', clienteNome: 'Acme', importo: 50,
+    cedente: { source: 'xml', partitaIva: '11222333444', emittente: { email: 'cedente@example.test' }, pagamenti: [{ iban: 'IT60X0542811101000000123456' }] },
+    riepilogoMonetarioXml: { divisa: 'EUR', totale: 50, imponibile: 45, imposta: 5 },
+  });
+  const { model, registered } = fakeModel(false);
+  const registration = registerBrowserTools(model, { ds: f.ds, principal, now: f.clock }, async () => {});
+  t.after(registration.cleanup);
+  await registration.ready;
+  const out = await registered.get('list_fatture')!.execute({ userId: 'u1' }) as { isError: boolean; fatture: Array<Record<string, unknown>> };
+  assert.equal(out.isError, false);
+  assert.deepEqual(Object.keys(out.fatture[0]).sort(), ['clienteId', 'clienteNome', 'data', 'dataIncassoEffettiva', 'haRighe', 'id', 'importo', 'incassata', 'numero', 'updatedAt', 'updatedBy', 'userId']);
+  assert.doesNotMatch(JSON.stringify(out), /cedente@example\.test|IT60X0542811101000000123456|11222333444/);
 });
 
 test('registration errors and cleanup during async registration leave no callable tools', async t => {

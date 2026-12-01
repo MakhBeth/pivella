@@ -6,6 +6,7 @@ import { useDatabase } from '../hooks/useDatabase';
 import { useToast } from '../hooks/useToast';
 import { useUsers } from '../hooks/useUsers';
 import { useConfig } from '../hooks/useConfig';
+import { pubblicaPerProfiloAttivo, useProfiloAttivo } from '../hooks/useProfiloAttivo';
 import { useClienti } from '../hooks/useClienti';
 import { useFatture } from '../hooks/useFatture';
 import { useWorkLogs } from '../hooks/useWorkLogs';
@@ -136,6 +137,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     updateUser,
     deleteUser
   } = useUsers(dbManager, dbReady);
+
+  const profiloAttivo = useProfiloAttivo(currentUserId);
 
   // Data hooks with user filtering
   const { config, setConfig, updateConfig, applyPersistedConfig, resetConfig } = useConfig(dbManager, dbReady, currentUserId);
@@ -338,7 +341,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [dbManager, currentUserId, currentUser, showToast]);
 
   const importData = useCallback(async (data: Record<string, any[]>) => {
-    if (!currentUserId) return;
+    const profilo = profiloAttivo.current;
+    if (!currentUserId || !profilo || profilo.userId !== currentUserId) return;
+    const { signal } = profilo;
     try {
       // Import data but ensure userId is set to current user
       const dataWithUser: Record<string, any[]> = {};
@@ -391,26 +396,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       // Reload all data from DB for current user
       const configId = `config_${currentUserId}`;
-      const [savedConfig, savedClienti, savedFatture, savedWorkLogs, savedScadenze] = await Promise.all([
+      await pubblicaPerProfiloAttivo(signal, Promise.all([
         dbManager.get('config', configId),
         dbManager.getAllForUser('clienti', currentUserId),
         dbManager.getAllForUser('fatture', currentUserId),
         dbManager.getAllForUser('workLogs', currentUserId),
         dbManager.getAllForUser('scadenze', currentUserId)
-      ]);
-
-      if (savedConfig) setConfig(savedConfig);
-      setClienti(savedClienti || []);
-      setFatture(savedFatture || []);
-      setWorkLogs(savedWorkLogs || []);
-      setScadenze(savedScadenze || []);
-
-      showToast('Dati importati!');
+      ]), ([savedConfig, savedClienti, savedFatture, savedWorkLogs, savedScadenze]) => {
+        if (savedConfig) setConfig(savedConfig);
+        setClienti(savedClienti || []);
+        setFatture(savedFatture || []);
+        setWorkLogs(savedWorkLogs || []);
+        setScadenze(savedScadenze || []);
+        showToast('Dati importati!');
+      });
     } catch (error) {
-      showToast('Errore import', 'error');
-      throw error;
+      if (!signal.aborted) throw error;
     }
-  }, [dbManager, currentUserId, setConfig, setClienti, setFatture, setWorkLogs, setScadenze, showToast]);
+  }, [dbManager, currentUserId, profiloAttivo, setConfig, setClienti, setFatture, setWorkLogs, setScadenze, showToast]);
 
   // Show error toast if database fails
   React.useEffect(() => {

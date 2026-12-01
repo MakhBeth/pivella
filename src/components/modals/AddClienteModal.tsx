@@ -65,7 +65,7 @@ export function AddClienteModal({ isOpen, onClose, newCliente, setNewCliente, on
         </div>
         <div className="input-group">
           <label className="input-label">Nazione</label>
-          <input type="text" className="input-field" value={newCliente.nazione || 'IT'} onChange={(e) => setNewCliente({ ...newCliente, nazione: e.target.value.toUpperCase() })} placeholder="IT" maxLength={2} />
+          <input type="text" className="input-field" value={newCliente.nazione ?? ''} onChange={(e) => setNewCliente({ ...newCliente, nazione: e.target.value.toUpperCase() })} placeholder="IT" maxLength={2} />
         </div>
 
         <div className="input-group">

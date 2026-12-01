@@ -44,9 +44,6 @@ export function ManageServicesModal({ isOpen, onClose }: ManageServicesModalProp
     const currentCourtesyConfig = config.courtesyInvoice || {
       primaryColor: '#6699cc',
       textColor: '#033243',
-      companyName: '',
-      vatNumber: '',
-      country: 'IT',
       defaultServices: [],
       includeFooter: true,
       locale: 'it'

@@ -29,9 +29,8 @@ export const extractXmlFromZip = async (zipFile: File): Promise<Array<{ name: st
 };
 
 // Parse FatturaPA XML
-export const parseFatturaXML = (xmlContent: string): any | null => {
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(xmlContent, 'text/xml');
+export const parseFatturaXML = (xmlContent: string, parseDocument = (xml: string) => new DOMParser().parseFromString(xml, 'text/xml')): any | null => {
+  const doc = parseDocument(xmlContent);
   try {
     const dataEmissione = doc.querySelector('Data')?.textContent || new Date().toISOString().split('T')[0];
     const dataRiferimentoPagamento = doc.querySelector('DettaglioPagamento DataRiferimentoTerminiPagamento')?.textContent;

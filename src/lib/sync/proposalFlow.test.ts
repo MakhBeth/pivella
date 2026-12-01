@@ -40,7 +40,7 @@ async function setup(proposals: Proposal[]) {
   await db.init();
   await db.put('users', { id: 'u1', nome: 'Davide', createdAt: T0, updatedAt: T0, updatedBy: 'app-x' });
   await db.put('config', { ...DEFAULT_CONFIG, id: 'config_u1', userId: 'u1', partitaIva: '01234567890', emittente: { codiceFiscale: 'RSSMRA80A01H501U', nome: 'M', cognome: 'R', indirizzo: 'V', numeroCivico: '1', cap: '00100', comune: 'Roma', provincia: 'RM', nazione: 'IT' }, updatedAt: T0, updatedBy: 'app-x' });
-  await db.put('clienti', { id: 'c1', userId: 'u1', nome: 'Acme', updatedAt: T0, updatedBy: 'app-x' });
+  await db.put('clienti', { id: 'c1', userId: 'u1', nome: 'Acme', indirizzo: 'Via Milano', cap: '20100', comune: 'Milano', nazione: 'IT', updatedAt: T0, updatedBy: 'app-x' });
   await db.put('fatture', { id: 'f1', userId: 'u1', clienteId: 'c1', clienteNome: 'Acme', numero: '03', data: '2026-02-01', importo: 100, incassato: false, updatedAt: T0, updatedBy: 'app-x' });
   const fs = memoryFileSystem({ withMove: true });
   const source = memorySource(fs);
@@ -78,6 +78,8 @@ test('applying an invoice proposal assigns the number for its year and links the
   assert.deepEqual(outcome.proposal.result, { recordId: 'new_1', numero: '04' });
   const fattura = await db.get('fatture', 'new_1');
   assert.equal(fattura.clienteNome, 'Acme');
+  assert.equal(fattura.cedente?.source, 'profilo');
+  assert.equal(fattura.cedente?.partitaIva, '01234567890');
   assert.equal(fattura.importo, 200);
 });
 

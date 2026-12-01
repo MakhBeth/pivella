@@ -8,7 +8,7 @@ import { righeFromXml } from './righeFromXml';
 const parse = (xml: string) => new DOMParser().parseFromString(xml, 'text/xml') as unknown as Document;
 const base: FatturaXMLData = {
   emittente: { codiceFiscale: 'RSSMRA80A01H501U', nome: 'Mario', cognome: 'Rossi', indirizzo: 'Via', numeroCivico: '1', cap: '00100', comune: 'Roma', provincia: 'RM', nazione: 'IT' },
-  partitaIva: '01234567890', cliente: { denominazione: 'Acme', nazione: 'IT' }, numero: '07', data: '2026-03-10',
+  partitaIva: '01234567890', partitaIvaPaese: 'IT', cliente: { denominazione: 'Acme', nazione: 'IT', indirizzo: 'Via Milano', cap: '20100', comune: 'Milano' }, numero: '07', data: '2026-03-10',
   righe: [{ descrizione: 'Sviluppo', quantita: 2, prezzoUnitario: 500 }, { descrizione: 'Nota', quantita: 1, prezzoUnitario: 0 }],
 };
 

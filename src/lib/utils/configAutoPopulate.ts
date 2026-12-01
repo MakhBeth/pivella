@@ -1,173 +1,56 @@
-import type { Config, EmittenteConfig } from '../../types';
+import type { CedenteSnapshot, Config, EmittenteConfig } from '../../types';
+import { CAMPI_EMITTENTE, chiavePartitaIva, coordinateBancarie, coordinatePresenti, ibanValido, recapitiEmittente, stessaPartitaIva } from '../cedente';
 
-/**
- * Dati emittente estratti dalla fattura XML
- */
-interface ExtractedEmittenteData {
-  partitaIva?: string;
-  codiceFiscale?: string;
-  nome?: string;
-  cognome?: string;
-  indirizzo?: string;
-  numeroCivico?: string;
-  cap?: string;
-  comune?: string;
-  provincia?: string;
-  nazione?: string;
-  iban?: string;
+function concorde(values: (string | undefined)[]): string | undefined {
+  const distinti = new Set(values.filter((v): v is string => Boolean(v?.trim())));
+  return distinti.size === 1 ? distinti.values().next().value : undefined;
 }
 
-/**
- * Estrae i dati dell'emittente (CedentePrestatore) da una fattura XML FatturaPA
- */
-export function extractEmittenteFromXml(xmlContent: string): ExtractedEmittenteData | null {
-  try {
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(xmlContent, 'text/xml');
-
-    // Check for parse errors
-    const parseError = doc.querySelector('parsererror');
-    if (parseError) {
-      return null;
-    }
-
-    const cedente = doc.querySelector('CedentePrestatore');
-    if (!cedente) {
-      return null;
-    }
-
-    const getText = (selector: string): string | undefined => {
-      const el = cedente.querySelector(selector);
-      return el?.textContent?.trim() || undefined;
-    };
-
-    // Estrai Partita IVA e Codice Fiscale separatamente
-    const partitaIva = getText('IdFiscaleIVA IdCodice');
-    const codiceFiscale = getText('CodiceFiscale');
-
-    // Estrai Nome e Cognome (per persone fisiche)
-    const nome = getText('Nome');
-    const cognome = getText('Cognome');
-
-    // Se non ci sono nome/cognome, potrebbe essere una ditta con Denominazione
-    // In quel caso lasciamo vuoti e l'utente compilerà manualmente
-
-    // Estrai sede
-    const indirizzo = getText('Sede Indirizzo');
-    const numeroCivico = getText('Sede NumeroCivico');
-    const cap = getText('Sede CAP');
-    const comune = getText('Sede Comune');
-    const provincia = getText('Sede Provincia');
-    const nazione = getText('Sede Nazione');
-
-    // Estrai IBAN dal pagamento
-    const iban = doc.querySelector('DettaglioPagamento IBAN')?.textContent?.trim();
-
-    return {
-      partitaIva,
-      codiceFiscale,
-      nome,
-      cognome,
-      indirizzo,
-      numeroCivico,
-      cap,
-      comune,
-      provincia,
-      nazione,
-      iban: iban || undefined
-    };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Verifica se un campo è vuoto (undefined, null, o stringa vuota)
- */
-function isEmpty(value: string | undefined | null): boolean {
-  return !value || value.trim() === '';
-}
-
-/**
- * Auto-popola i campi vuoti della config con i dati estratti dalla fattura XML.
- * Restituisce un oggetto Partial<Config> con i campi da aggiornare, o null se non ci sono aggiornamenti.
- */
-export function autoPopulateConfig(
-  extractedData: ExtractedEmittenteData,
-  currentConfig: Config
-): Partial<Config> | null {
+/** Riceve solo candidati da XML validati nel flusso Fatture, anche per ZIP e lotti. */
+export function autoPopulateConfig(cedenti: CedenteSnapshot[], config: Config): Partial<Config> | null {
+  let compatibili: CedenteSnapshot[];
   const updates: Partial<Config> = {};
-  let hasUpdates = false;
+  if (config.partitaIva?.trim()) {
+    compatibili = cedenti.filter(cedente => stessaPartitaIva(cedente, config));
+  } else {
+    const chiavi = new Set(cedenti.map(chiavePartitaIva));
+    const chiave = chiavi.size === 1 ? chiavi.values().next().value : undefined;
+    if (!chiave) return null;
+    const [paese, codice] = chiave.split(':');
+    if (config.partitaIvaPaese?.trim() && paese !== config.partitaIvaPaese.trim().toUpperCase()) return null;
+    const cf = config.emittente?.codiceFiscale?.trim().toUpperCase();
+    if (cf && cedenti.some(c => c.emittente.codiceFiscale && c.emittente.codiceFiscale.toUpperCase() !== cf)) return null;
+    updates.partitaIva = codice;
+    updates.partitaIvaPaese = paese;
+    compatibili = cedenti;
+  }
+  if (!compatibili.length) return null;
 
-  // Auto-popola Partita IVA
-  if (isEmpty(currentConfig.partitaIva) && extractedData.partitaIva) {
-    updates.partitaIva = extractedData.partitaIva;
-    hasUpdates = true;
+  // Senza un identificatore condiviso non possiamo associare l’IBAN al conto già configurato.
+  const coordinate = coordinateBancarie(config);
+  const pagamenti = compatibili.flatMap(c => c.pagamenti ?? []);
+  const iban = concorde(pagamenti.filter(p => p.method === 'MP05' && p.iban && ibanValido(p.iban)).map(p => p.iban?.toUpperCase()));
+  if (iban) {
+    const confermaSoloAlias = !config.iban?.trim() && coordinate?.iban?.toUpperCase() === iban &&
+      !coordinatePresenti({ ...coordinate, iban: undefined }) &&
+      pagamenti.every(p => !p.iban || p.iban.toUpperCase() === iban);
+    if (!coordinate || confermaSoloAlias) updates.iban = iban;
   }
 
-  // Auto-popola IBAN
-  if (isEmpty(currentConfig.iban) && extractedData.iban) {
-    updates.iban = extractedData.iban.toUpperCase();
-    hasUpdates = true;
+  const emittente: Partial<EmittenteConfig> = { ...config.emittente };
+  const recapiti = recapitiEmittente(config);
+  let changed = false;
+  for (const k of CAMPI_EMITTENTE) {
+    // Stringa vuota nei nuovi campi = cancellazione esplicita, non assenza.
+    if (k === 'denominazione' || k === 'telefono' || k === 'email') {
+      if (emittente[k] !== undefined || (k !== 'denominazione' && recapiti[k]?.trim())) continue;
+    } else if (emittente[k]?.trim()) continue;
+    const valore = concorde(compatibili.map(c => c.emittente[k]));
+    if (valore !== undefined) {
+      emittente[k] = valore;
+      changed = true;
+    }
   }
-
-  // Auto-popola dati emittente
-  const currentEmittente = currentConfig.emittente || {} as EmittenteConfig;
-  const emittenteUpdates: Partial<EmittenteConfig> = {};
-  let hasEmittenteUpdates = false;
-
-  if (isEmpty(currentEmittente.codiceFiscale) && extractedData.codiceFiscale) {
-    emittenteUpdates.codiceFiscale = extractedData.codiceFiscale.toUpperCase();
-    hasEmittenteUpdates = true;
-  }
-
-  if (isEmpty(currentEmittente.nome) && extractedData.nome) {
-    emittenteUpdates.nome = extractedData.nome;
-    hasEmittenteUpdates = true;
-  }
-
-  if (isEmpty(currentEmittente.cognome) && extractedData.cognome) {
-    emittenteUpdates.cognome = extractedData.cognome;
-    hasEmittenteUpdates = true;
-  }
-
-  if (isEmpty(currentEmittente.indirizzo) && extractedData.indirizzo) {
-    emittenteUpdates.indirizzo = extractedData.indirizzo;
-    hasEmittenteUpdates = true;
-  }
-
-  if (isEmpty(currentEmittente.numeroCivico) && extractedData.numeroCivico) {
-    emittenteUpdates.numeroCivico = extractedData.numeroCivico;
-    hasEmittenteUpdates = true;
-  }
-
-  if (isEmpty(currentEmittente.cap) && extractedData.cap) {
-    emittenteUpdates.cap = extractedData.cap;
-    hasEmittenteUpdates = true;
-  }
-
-  if (isEmpty(currentEmittente.comune) && extractedData.comune) {
-    emittenteUpdates.comune = extractedData.comune;
-    hasEmittenteUpdates = true;
-  }
-
-  if (isEmpty(currentEmittente.provincia) && extractedData.provincia) {
-    emittenteUpdates.provincia = extractedData.provincia.toUpperCase();
-    hasEmittenteUpdates = true;
-  }
-
-  if (isEmpty(currentEmittente.nazione) && extractedData.nazione) {
-    emittenteUpdates.nazione = extractedData.nazione.toUpperCase();
-    hasEmittenteUpdates = true;
-  }
-
-  if (hasEmittenteUpdates) {
-    updates.emittente = {
-      ...currentEmittente,
-      ...emittenteUpdates
-    } as EmittenteConfig;
-    hasUpdates = true;
-  }
-
-  return hasUpdates ? updates : null;
+  if (changed) updates.emittente = emittente as EmittenteConfig;
+  return Object.keys(updates).length ? updates : null;
 }

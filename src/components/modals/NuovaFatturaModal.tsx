@@ -2,15 +2,59 @@ import { useState, useMemo, useRef } from 'react';
 import { X, Download, Plus, Trash2, AlertTriangle, Upload, RefreshCw } from '../shared/icons';
 import { useApp } from '../../context/AppContext';
 import { useDialog } from '../../hooks/useDialog';
-import { generateFatturaXML, downloadXML, generateFileName, parseFatturaXMLForEdit } from '../../lib/xml/generator';
+import { generateFatturaXML, downloadXML, generateFileName, parseFatturaXMLForEdit, problemiCedenteXML, problemiSedeXML } from '../../lib/xml/generator';
 import { getECBRate, convertToEUR } from '../../lib/utils/ecbRates';
-import { clienteXMLData } from '../../lib/fatturaDocumento';
+import { cedenteDaProfilo, nomeCedente } from '../../lib/cedente';
+import { clienteXMLData, datiCedenteXML } from '../../lib/fatturaDocumento';
 import { validateFatturaRighe } from '../../lib/sync/validate';
 import type { NuovaFatturaRiga } from '../../types';
 
 interface NuovaFatturaModalProps {
   isOpen: boolean;
   onClose: () => void;
+}
+
+export function RiepilogoCedente({ dati, errore, onClose }: { dati: ReturnType<typeof datiCedenteXML>; errore: string; onClose: () => void }) {
+  const { emittente, partitaIva, partitaIvaPaese } = dati;
+  const impostazioni = '#/impostazioni?sezione=emittente';
+  return (
+    <section className="backup-info cedente-summary" aria-labelledby="nuova-fattura-cedente">
+      <h3 id="nuova-fattura-cedente" className="card-title">Dati del cedente</h3>
+      <dl className="grid-2">
+        <div>
+          <dt>{emittente.denominazione?.trim() ? 'Denominazione' : 'Nome e cognome'}</dt>
+          <dd>{nomeCedente(emittente) || '—'}</dd>
+        </div>
+        <div>
+          <dt>Partita IVA</dt>
+          <dd>{partitaIva ? `${partitaIvaPaese} ${partitaIva}`.trim() : '—'}</dd>
+        </div>
+        <div>
+          <dt>Codice fiscale</dt>
+          <dd>{emittente.codiceFiscale || '—'}</dd>
+        </div>
+        <div>
+          <dt>Sede</dt>
+          <dd>{[emittente.indirizzo, emittente.numeroCivico, emittente.cap, emittente.comune, emittente.provincia, emittente.nazione].filter(Boolean).join(' ') || '—'}</dd>
+        </div>
+        <div>
+          <dt>Telefono</dt>
+          <dd>{emittente.telefono || '—'}</dd>
+        </div>
+        <div>
+          <dt>Email</dt>
+          <dd>{emittente.email || '—'}</dd>
+        </div>
+      </dl>
+      <a href={impostazioni} onClick={e => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        window.location.hash = impostazioni;
+        onClose();
+      }}>Modifica nelle Impostazioni</a>
+      <p id="nuova-fattura-errori-cedente" aria-live="polite">{errore && `Dati del cedente: ${errore}.`}</p>
+    </section>
+  );
 }
 
 export function NuovaFatturaModal({ isOpen, onClose }: NuovaFatturaModalProps) {
@@ -180,16 +224,22 @@ export function NuovaFatturaModal({ isOpen, onClose }: NuovaFatturaModalProps) {
     }
   };
 
+  const cedente = cedenteDaProfilo(config);
+  const datiCedente = datiCedenteXML(cedente);
+  const clienteSelezionato = clienti.find(c => c.id === clienteId);
+  const clienteData = useCustomCliente ? clienteCustom : clienteSelezionato ? clienteXMLData(clienteSelezionato, clienteSelezionato.nome) : undefined;
+  const problemiCedente = problemiCedenteXML(datiCedente);
+  const problemiCliente = clienteData ? problemiSedeXML(clienteData, 'cliente') : [];
+  const erroreCedente = problemiCedente.map(p => p.messaggio).join('; ');
+  const erroreCliente = problemiCliente.length ? `Sede del cliente: ${problemiCliente.map(p => p.messaggio).join('; ')}. ${useCustomCliente ? 'Correggi i campi del cliente in questo modulo.' : 'Correggi i dati del cliente nell’anagrafica (Impostazioni → Clienti).'}` : '';
+
   // Genera XML
   const handleGenerate = async () => {
-    // Validazione emittente
-    if (!config.emittente?.codiceFiscale || !config.partitaIva) {
-      showToast('Configura i dati emittente nelle Impostazioni', 'error');
+    if (erroreCedente || erroreCliente) {
+      showToast(erroreCedente ? `Dati del cedente: ${erroreCedente}. Correggili nelle Impostazioni.` : erroreCliente, 'error');
       return;
     }
-
-    // Validazione cliente
-    if (!useCustomCliente && !clienteId) {
+    if (!clienteData) {
       showToast('Seleziona un cliente', 'error');
       return;
     }
@@ -212,26 +262,6 @@ export function NuovaFatturaModal({ isOpen, onClose }: NuovaFatturaModalProps) {
       return;
     }
 
-    // Prepara dati cliente
-    let clienteData;
-    if (useCustomCliente) {
-      clienteData = {
-        denominazione: clienteCustom.denominazione,
-        partitaIva: clienteCustom.partitaIva,
-        nazione: clienteCustom.nazione,
-        indirizzo: clienteCustom.indirizzo,
-        cap: clienteCustom.cap,
-        comune: clienteCustom.comune,
-      };
-    } else {
-      const cliente = clienti.find(c => c.id === clienteId);
-      if (!cliente) {
-        showToast('Cliente non trovato', 'error');
-        return;
-      }
-      clienteData = clienteXMLData(cliente, cliente.nome);
-    }
-
     // Validazione cambio per valuta estera
     if (isMultiCurrency && tassoCambioNum <= 0) {
       showToast('Inserisci il tasso di cambio BCE per la valuta estera', 'error');
@@ -240,15 +270,11 @@ export function NuovaFatturaModal({ isOpen, onClose }: NuovaFatturaModalProps) {
 
     // Genera XML (importi convertiti in EUR internamente dal generator)
     const xml = generateFatturaXML({
-      emittente: config.emittente,
-      partitaIva: config.partitaIva,
+      ...datiCedente,
       cliente: clienteData,
       numero,
       data,
       righe: righeValide,
-      iban: config.iban,
-      bic: config.bic || undefined,
-      beneficiario: `${config.emittente.nome} ${config.emittente.cognome}`,
       valuta: isMultiCurrency ? valutaSelezionata : undefined,
       tassoCambio: isMultiCurrency ? tassoCambioNum : undefined,
       dataCambio: isMultiCurrency ? dataCambio || data : undefined,
@@ -256,7 +282,7 @@ export function NuovaFatturaModal({ isOpen, onClose }: NuovaFatturaModalProps) {
 
     // Genera nome file e scarica
     const progressivo = Math.random().toString(36).substring(2, 7).toUpperCase();
-    const filename = generateFileName(config.partitaIva, progressivo);
+    const filename = generateFileName(datiCedente.partitaIva, progressivo, datiCedente.partitaIvaPaese);
     downloadXML(xml, filename);
 
     // Aggiungi alle fatture se checkbox attiva
@@ -295,6 +321,7 @@ export function NuovaFatturaModal({ isOpen, onClose }: NuovaFatturaModalProps) {
         clienteId: finalClienteId,
         clienteNome: finalClienteNome,
         duplicateKey: `${numero}-${data}-${totaleImponibile}`,
+        cedente,
         valuta: valutaCorrente.codice,
         valutaSimbolo: valutaCorrente.simbolo,
         ...(isMultiCurrency ? { tassoCambio: tassoCambioNum } : {}),
@@ -372,109 +399,59 @@ export function NuovaFatturaModal({ isOpen, onClose }: NuovaFatturaModalProps) {
           </label>
         </div>
 
-        {/* Warning emittente non configurato */}
-        {(!config.emittente?.codiceFiscale || !config.partitaIva) && (
-          <div style={{
-            marginBottom: 16,
-            padding: 12,
-            background: 'rgba(245, 158, 11, 0.15)',
-            borderRadius: 8,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8
-          }}>
-            <AlertTriangle size={18} style={{ color: 'var(--accent-orange)' }} />
-            <span style={{ color: 'var(--accent-orange)', fontSize: '0.9rem' }}>
-              Configura i dati emittente nelle Impostazioni prima di generare fatture
-            </span>
-          </div>
-        )}
-
-        {/* Cliente */}
-        <div className="input-group">
-          <label className="input-label">Cliente *</label>
+        <fieldset className="input-group">
+          <legend className="input-label">Cliente</legend>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-              <input
-                type="radio"
-                checked={!useCustomCliente}
-                onChange={() => setUseCustomCliente(false)}
-              />
-              <span>Da lista</span>
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-              <input
-                type="radio"
-                checked={useCustomCliente}
-                onChange={() => setUseCustomCliente(true)}
-              />
-              <span>Personalizzato</span>
-            </label>
+            <input type="radio" id="nuova-fattura-cliente-da-lista" name="nuova-fattura-tipo-cliente"
+              checked={!useCustomCliente} onChange={() => setUseCustomCliente(false)} />
+            <label htmlFor="nuova-fattura-cliente-da-lista">Da lista</label>
+            <input type="radio" id="nuova-fattura-cliente-personalizzato" name="nuova-fattura-tipo-cliente"
+              checked={useCustomCliente} onChange={() => setUseCustomCliente(true)} />
+            <label htmlFor="nuova-fattura-cliente-personalizzato">Personalizzato</label>
           </div>
 
           {!useCustomCliente ? (
-            <select
-              className="input-field"
-              value={clienteId}
-              onChange={(e) => setClienteId(e.target.value)}
-            >
-              <option value="">Seleziona cliente...</option>
-              {clienti.map(c => (
-                <option key={c.id} value={c.id}>{c.nome} {c.piva ? `(${c.piva})` : ''}</option>
-              ))}
-            </select>
+            <>
+              <label className="input-label" htmlFor="nuova-fattura-cliente-lista">Cliente in anagrafica</label>
+              <select
+                id="nuova-fattura-cliente-lista"
+                className="input-field"
+                value={clienteId}
+                aria-describedby={erroreCliente ? 'nuova-fattura-errori-cliente' : undefined}
+                onChange={(e) => setClienteId(e.target.value)}
+              >
+                <option value="">Seleziona cliente...</option>
+                {clienti.map(c => (
+                  <option key={c.id} value={c.id}>{c.nome} {c.piva ? `(${c.piva})` : ''}</option>
+                ))}
+              </select>
+            </>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <input
-                type="text"
-                className="input-field"
-                placeholder="Nome / Ragione Sociale *"
-                value={clienteCustom.denominazione}
-                onChange={(e) => setClienteCustom({ ...clienteCustom, denominazione: e.target.value })}
-              />
-              <div className="grid-2">
-                <input
-                  type="text"
-                  className="input-field"
-                  placeholder="P.IVA"
-                  value={clienteCustom.partitaIva}
-                  onChange={(e) => setClienteCustom({ ...clienteCustom, partitaIva: e.target.value })}
-                />
-                <input
-                  type="text"
-                  className="input-field"
-                  placeholder="Nazione (es. IT, DE)"
-                  value={clienteCustom.nazione}
-                  onChange={(e) => setClienteCustom({ ...clienteCustom, nazione: e.target.value.toUpperCase() })}
-                  maxLength={2}
-                />
-              </div>
-              <input
-                type="text"
-                className="input-field"
-                placeholder="Indirizzo"
-                value={clienteCustom.indirizzo}
-                onChange={(e) => setClienteCustom({ ...clienteCustom, indirizzo: e.target.value })}
-              />
-              <div className="grid-2">
-                <input
-                  type="text"
-                  className="input-field"
-                  placeholder="CAP"
-                  value={clienteCustom.cap}
-                  onChange={(e) => setClienteCustom({ ...clienteCustom, cap: e.target.value })}
-                />
-                <input
-                  type="text"
-                  className="input-field"
-                  placeholder="Comune"
-                  value={clienteCustom.comune}
-                  onChange={(e) => setClienteCustom({ ...clienteCustom, comune: e.target.value })}
-                />
-              </div>
+            <div className="grid-2">
+              {([
+                ['denominazione', 'Denominazione', 'organization', 80],
+                ['partitaIva', 'P. IVA', undefined, 28],
+                ['indirizzo', 'Indirizzo', 'address-line1', 60],
+                ['cap', 'CAP', 'postal-code', 5],
+                ['comune', 'Comune', 'address-level2', 60],
+                ['nazione', 'Nazione', 'country', 2],
+              ] as const).map(([campo, etichetta, autoComplete, maxLength]) => {
+                const id = `nuova-fattura-cliente-${campo}`;
+                const nonValido = problemiCliente.some(p => p.campo === `cliente.${campo}`);
+                return (
+                  <div className="input-group" key={campo}>
+                    <label className="input-label" htmlFor={id}>{etichetta}</label>
+                    <input id={id} type="text" className="input-field" autoComplete={autoComplete} maxLength={maxLength}
+                      value={clienteCustom[campo]}
+                      aria-invalid={nonValido || undefined}
+                      aria-describedby={nonValido ? 'nuova-fattura-errori-cliente' : undefined}
+                      onChange={e => setClienteCustom({ ...clienteCustom, [campo]: campo === 'nazione' ? e.target.value.toUpperCase() : e.target.value })} />
+                  </div>
+                );
+              })}
             </div>
           )}
-        </div>
+        </fieldset>
 
         {/* Numero, Data e Valuta */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 12 }}>
@@ -721,11 +698,15 @@ export function NuovaFatturaModal({ isOpen, onClose }: NuovaFatturaModalProps) {
           <span style={{ color: 'var(--text-secondary)' }}>Aggiungi alla lista fatture dopo la generazione</span>
         </label>
 
+        <RiepilogoCedente dati={datiCedente} errore={erroreCedente} onClose={handleClose} />
+        <p id="nuova-fattura-errori-cliente" aria-live="polite">{erroreCliente}</p>
+
         <button
-          className="btn btn-success"
+          className={`btn ${erroreCedente || erroreCliente ? 'btn-secondary' : 'btn-success'}`}
           style={{ width: '100%' }}
           onClick={handleGenerate}
-          disabled={!config.emittente?.codiceFiscale || !config.partitaIva}
+          aria-disabled={Boolean(erroreCedente || erroreCliente)}
+          aria-describedby={[erroreCedente && 'nuova-fattura-errori-cedente', erroreCliente && 'nuova-fattura-errori-cliente'].filter(Boolean).join(' ') || undefined}
         >
           <Download size={18} aria-hidden="true" /> Genera XML
         </button>

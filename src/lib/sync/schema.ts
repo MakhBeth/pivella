@@ -5,6 +5,7 @@
  * dal server MCP e dai test.
  */
 import type { Cliente, Config, Fattura, Scadenza, StoreName, User, WorkLog } from '../../types';
+import { validaCampiCedenteConfig, validaCedenteFattura, validaRiepilogoMonetarioXml } from '../cedentePersistenza';
 import { STORES } from '../constants/fiscali';
 import { isIsoDate, validateFatturaRighe } from './validate';
 import { validaStoricoTariffe } from '../utils/tariffe';
@@ -132,6 +133,8 @@ export function upgradeV1(data: V1File, stamp: Stamp): SyncSnapshot {
 }
 
 function validateFatturaFields(record: Record<string, unknown>, id: string): void {
+  const errore = validaCedenteFattura(record.cedente) ?? validaRiepilogoMonetarioXml(record.riepilogoMonetarioXml);
+  if (errore) throw new SyncSchemaError('SOURCE_UNAVAILABLE', `Fattura ${id}: ${errore}`, { store: 'fatture', id });
   if (record.righe !== undefined) {
     const check = validateFatturaRighe(record.righe);
     if (!check.ok) throw new SyncSchemaError('SOURCE_UNAVAILABLE', `Fattura ${id}: ${check.reason}`, { store: 'fatture', id });
@@ -150,7 +153,7 @@ function validateClienteFields(record: Record<string, unknown>, id: string): voi
 }
 
 function validateConfigFields(record: Record<string, unknown>, id: string): void {
-  const errore = validaDeduzioneInpsConfig(record);
+  const errore = validaDeduzioneInpsConfig(record) || validaCampiCedenteConfig(record);
   if (errore) throw new SyncSchemaError('SOURCE_UNAVAILABLE', `Config ${id}: ${errore}`, { store: 'config', id });
 }
 

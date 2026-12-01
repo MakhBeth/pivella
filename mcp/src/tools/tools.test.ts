@@ -28,9 +28,9 @@ function seed() {
     courtesyInvoice: { ...DEFAULT_CONFIG.courtesyInvoice!, logoBase64: 'AAAA', logoMimeType: 'image/png' },
   });
   s.clienti.push(
-    { id: 'c1', userId: 'u1', nome: 'Acme', rate: 400, billingUnit: 'giornata' },
+    { id: 'c1', userId: 'u1', nome: 'Acme', indirizzo: 'Via Milano', cap: '20100', comune: 'Milano', nazione: 'IT', rate: 400, billingUnit: 'giornata' },
     { id: 'c2', userId: 'u1', nome: 'Beta' },
-    { id: 'c9', userId: 'u2', nome: 'Altrui' },
+    { id: 'c9', userId: 'u2', nome: 'Altrui', indirizzo: 'Via Milano', cap: '20100', comune: 'Milano', nazione: 'IT' },
   );
   s.fatture.push(
     { id: 'f1', userId: 'u1', clienteId: 'c1', clienteNome: 'Acme', numero: '01', data: '2026-01-10', dataIncasso: '2026-01-20', importo: 1000, righe: [{ descrizione: 'Sviluppo', quantita: 2, prezzoUnitario: 500 }] },
@@ -292,6 +292,21 @@ test('propose_fattura returns an anteprima and never accepts a numero', async ()
   assert.deepEqual((noEmittente.details?.fields as { field: string }[]).map((f) => f.field), ['emittente']);
 });
 
+test('propose_fattura defaults an omitted new customer country to IT but rejects an incomplete seat', async () => {
+  const { ctx, fs } = await setup();
+  const cliente = { denominazione: 'Nuova', indirizzo: 'Via Roma', cap: '00100', comune: 'Roma' };
+  const args = { userId: 'u1', data: '2026-09-10', righe: [{ descrizione: 'Consulenza', quantita: 1, prezzoUnitario: 50 }] };
+  const out = await ok(ctx, 'propose_fattura', { ...args, nuovoCliente: cliente });
+  const proposal = out.proposal as Proposal;
+  assert.equal(proposal.kind, 'fattura');
+  assert.deepEqual((proposal.payload as { nuovoCliente: unknown }).nuovoCliente, { ...cliente, nazione: 'IT' });
+  const { comune: _comune, ...senzaComune } = cliente;
+  const err = await fails(ctx, 'propose_fattura', { ...args, nuovoCliente: senzaComune });
+  assert.equal(err.code, 'VALIDATION');
+  assert.deepEqual((err.details?.fields as { field: string }[]).map((f) => f.field), ['nuovoCliente.comune']);
+  assert.equal(parsedFile(fs).proposals.length, 1);
+});
+
 test('propose_cliente writes a tariff history and ignores billingStartDate', async () => {
   const { ctx } = await setup();
   const rateHistory = [{ rate: 50, billingUnit: 'ore' }, { dal: '2026-10-01', rate: 400, billingUnit: 'giornata' }];
@@ -381,13 +396,22 @@ test('fund configuration survives sync and MCP reports yearly deductions and mis
   assert.match(config.text, /Inarcassa/);
 });
 
-test('get_fattura and list_fatture expose righe and haRighe', async () => {
-  const { ctx } = await setup();
+test('get_fattura and list_fatture expose righe and haRighe, never the fiscal or bank snapshot', async () => {
+  const { ctx, fs } = await setup();
+  const snapshot = parsedFile(fs);
+  const invoice = snapshot.fatture[0];
+  const publicKeys = [...Object.keys(invoice), 'incassata', 'dataIncassoEffettiva', 'haRighe'].sort();
+  invoice.cedente = { source: 'xml', partitaIva: '11222333444', emittente: { codiceFiscale: '11222333444', email: 'cedente@example.test' }, pagamenti: [{ iban: 'IT60X0542811101000000123456' }] };
+  invoice.riepilogoMonetarioXml = { divisa: 'EUR', totale: 1012, imponibile: 1000, imposta: 12 };
+  await fs.write(SYNC_FILENAME, text(JSON.stringify(snapshot)));
   const one = await ok(ctx, 'get_fattura', { userId: 'u1', fatturaId: 'f1' });
+  assert.deepEqual(Object.keys(one.fattura as object).sort(), publicKeys);
   assert.deepEqual((one.fattura as { righe: unknown }).righe, [{ descrizione: 'Sviluppo', quantita: 2, prezzoUnitario: 500 }]);
   assert.equal((one.fattura as { haRighe: boolean }).haRighe, true);
   const list = await ok(ctx, 'list_fatture', { userId: 'u1', anno: 2026 });
-  assert.equal((list.fatture as Array<{ id: string; haRighe: boolean }>).find((f) => f.id === 'f2')!.haRighe, false);
+  const fatture = list.fatture as Array<{ id: string; haRighe: boolean }>;
+  assert.equal(fatture.find((f) => f.id === 'f2')!.haRighe, false);
+  assert.deepEqual(Object.keys(fatture.find((f) => f.id === 'f1')!).sort(), publicKeys);
 });
 
 test('genera_fattura_xml writes the XML into documenti/<anno> without touching the sync file', async () => {
@@ -516,4 +540,49 @@ test('get_riepilogo_anno reports the cash set-aside with the same function as th
   assert.equal(a.dovuto.totale, out.totaleStimato);
   assert.equal(a.saldo.totale, Math.round((a.dovuto.totale - a.acconti.totale) * 100) / 100);
   assert.equal(a.totale, Math.round((a.saldo.totale + a.accontiSuccessivi.totale) * 100) / 100);
+});
+
+test('genera_fattura_xml uses saved denomination and VAT instead of the current profile and writes no XML for an incomplete customer', async () => {
+  const { ctx, fs, syncDir } = await setup();
+  const snap = parsedFile(fs);
+  snap.fatture[0].cedente = {
+    source: 'xml', partitaIvaPaese: 'FR', partitaIva: '11222333444', regimeFiscale: 'RF19',
+    emittente: { denominazione: 'Studio originale', codiceFiscale: '11222333444', indirizzo: 'Via Roma', cap: '00100', comune: 'Roma', nazione: 'IT' },
+    pagamenti: [
+      { method: 'MP05', currency: 'EUR', amount: 300, iban: 'GB33BUKB20201555555555', accountHolder: 'Conto A' },
+      { method: 'MP05', currency: 'EUR', amount: 700, iban: 'IT60X0542811101000000123456', accountHolder: 'Conto B' },
+    ],
+  };
+  snap.config[0].partitaIva = '';
+  await fs.write(SYNC_FILENAME, text(JSON.stringify(snap)));
+  const xml = await ok(ctx, 'genera_fattura_xml', { userId: 'u1', fatturaId: 'f1' });
+  assert.match(xml.percorso as string, /FR11222333444_\w+\.xml$/);
+  const contenuto = await readFile(xml.percorso as string, 'utf8');
+  assert.match(contenuto, /<CedentePrestatore>[\s\S]*?<Denominazione>Studio originale<\/Denominazione>/);
+  assert.doesNotMatch(contenuto, /<DatiPagamento>/);
+  const pdf = await ok(ctx, 'genera_fattura_cortesia', { userId: 'u1', fatturaId: 'f1' });
+  assert.equal((await readFile(pdf.percorso as string)).subarray(0, 4).toString('latin1'), '%PDF');
+
+  const dir = join(syncDir, 'non-scrivere');
+  snap.fatture[0].cedente.regimeFiscale = 'RF01';
+  await fs.write(SYNC_FILENAME, text(JSON.stringify(snap)));
+  const regime = await fails(ctx, 'genera_fattura_xml', { userId: 'u1', fatturaId: 'f1', cartella: dir });
+  assert.equal(regime.code, 'VALIDATION');
+  assert.match(regime.message, /regime fiscale RF01.*non è supportato/);
+  await assert.rejects(readdir(dir), { code: 'ENOENT' });
+  delete snap.fatture[0].cedente.regimeFiscale;
+  await fs.write(SYNC_FILENAME, text(JSON.stringify(snap)));
+  const assente = await fails(ctx, 'genera_fattura_xml', { userId: 'u1', fatturaId: 'f1', cartella: dir });
+  assert.equal(assente.code, 'VALIDATION');
+  assert.match(assente.message, /non prova il regime fiscale RF19/);
+  await assert.rejects(readdir(dir), { code: 'ENOENT' });
+  snap.fatture[0].cedente.regimeFiscale = 'RF19';
+  for (const clienti of [snap.clienti.map(c => c.id === 'c1' ? { ...c, cap: 'ERR', nazione: '' } : c), snap.clienti.filter(c => c.id !== 'c1')]) {
+    await fs.write(SYNC_FILENAME, text(JSON.stringify({ ...snap, clienti })));
+    const err = await fails(ctx, 'genera_fattura_xml', { userId: 'u1', fatturaId: 'f1', cartella: dir });
+    assert.equal(err.code, 'VALIDATION');
+    assert.match(err.message, /Sede del cliente non valida/);
+    assert.ok((err.details?.campi as string[]).includes('cliente.cap'));
+    await assert.rejects(readdir(dir), { code: 'ENOENT' });
+  }
 });
