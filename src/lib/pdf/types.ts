@@ -1,8 +1,13 @@
+import type { PagamentoSnapshot } from '../../types';
+
 // PDF Invoice Types - adapted from digital-invoice-to-pdf for browser use
 
 export interface Company {
   name?: string;
   vat: string;
+  vatCountry?: string;
+  partitaIvaNonVerificabile?: boolean;
+  taxCode?: string;
   contacts?: {
     tel?: string;
     email?: string;
@@ -23,20 +28,12 @@ export interface Line {
   quantity: number;
   singlePrice: number;
   amount: number;
-  tax: number;
+  tax?: number;
 }
 
-export interface Payment {
-  amount: number;
-  iban?: string;
-  accountHolder?: string;
-  bic?: string;
-  sortCode?: string;
-  accountNumber?: string;
-  method?: string;
+export interface Payment extends Omit<PagamentoSnapshot, 'dueDate' | 'condizioni'> {
   type?: string;
   regularPaymentDate?: Date;
-  bank?: string;
 }
 
 export interface TaxSummary {
@@ -55,6 +52,7 @@ export interface Installment {
   description?: string;
   lines: Line[];
   payment?: Payment;
+  otherPayments?: Payment[];
   taxSummary: TaxSummary;
   delay?: number;
   attachments?: Array<{ name: string; description: string }>;

@@ -9,7 +9,7 @@ import { defineTool, userIdSchema } from './shared';
 export const generaFatturaXml = defineTool({
   name: 'genera_fattura_xml',
   title: 'Genera XML FatturaPA',
-  description: 'Scrive su disco l\'XML FatturaPA di una fattura già salvata (per una proposta: dopo la conferma nell\'app, usa il recordId di get_proposal). Default: cartella documenti/<anno> accanto al file di sync; non sovrascrive mai, aggiunge -2, -3. Restituisce il percorso. Non modifica i dati di Pivella.',
+  description: 'Scrive su disco l\'XML FatturaPA di una fattura già salvata (per una proposta: dopo la conferma nell\'app, usa il recordId di get_proposal). È una ricostruzione, non il file inviato allo SdI. Default: cartella documenti/<anno> accanto al file di sync; non sovrascrive mai, aggiunge -2, -3. Restituisce il percorso. Non modifica i dati di Pivella.',
   input: {
     userId: userIdSchema,
     fatturaId: z.string().min(1),
@@ -18,9 +18,10 @@ export const generaFatturaXml = defineTool({
   readOnly: false,
   async handler(ctx, { userId, fatturaId, cartella }) {
     const doc = await documentoFattura(ctx, userId, fatturaId, cartella);
-    const xml = generateFatturaXML(buildFatturaXMLData(doc.fattura, doc.cliente, doc.config));
+    const dati = buildFatturaXMLData(doc.fattura, doc.cliente, doc.config);
+    const xml = generateFatturaXML(dati);
     const progressivo = Math.random().toString(36).substring(2, 7).toUpperCase();
-    const percorso = await writeExclusive(doc.dir, `IT${safeFileComponent(doc.config.partitaIva!)}_${safeFileComponent(progressivo)}`, 'xml', xml);
+    const percorso = await writeExclusive(doc.dir, `${dati.partitaIvaPaese}${safeFileComponent(dati.partitaIva)}_${safeFileComponent(progressivo)}`, 'xml', xml);
     const structured = { percorso, fallbackRighe: doc.fallbackRighe, avvisi: doc.avvisi };
     return { structured, text: [`XML della fattura ${doc.fattura.numero ?? fatturaId} scritto in ${percorso}`, ...doc.avvisi].join('. ') };
   },

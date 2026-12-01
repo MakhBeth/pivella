@@ -46,7 +46,6 @@ export const DEFAULT_CONFIG: Config = {
   partitaIva: '',
   annoApertura: new Date().getFullYear(),
   codiciAteco: [],
-  nomeAttivita: '',
   aliquotaOverride: null,
   gestionePrevidenziale: 'gestione_separata',
   contributiInpsFissi: null,
@@ -55,9 +54,6 @@ export const DEFAULT_CONFIG: Config = {
   courtesyInvoice: {
     primaryColor: '#6699cc',
     textColor: '#033243',
-    companyName: '',
-    vatNumber: '',
-    country: 'IT',
     defaultServices: [],
     includeFooter: true,
     locale: 'it'

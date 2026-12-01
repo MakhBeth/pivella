@@ -266,8 +266,8 @@ export function FatturePage({ setShowModal, setEditingFattura, onOpenCortesia }:
                       <button
                         className="btn btn-secondary btn-sm tooltip"
                         onClick={() => scaricaXML(f)}
-                        data-tooltip="Scarica XML"
-                        aria-label={`Scarica XML della fattura ${f.numero ?? ''}`}
+                        data-tooltip="Scarica XML ricostruito"
+                        aria-label={`Scarica XML ricostruito della fattura ${f.numero ?? ''}`}
                       >
                         <Code size={16} aria-hidden="true" />
                       </button>

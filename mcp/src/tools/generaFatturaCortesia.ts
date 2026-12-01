@@ -1,6 +1,8 @@
 import { documentoFattura } from './documentShared';
 import { z } from 'zod';
 
+import { DEFAULT_CONFIG } from '../../../src/lib/constants/fiscali';
+import { DatiEmittenteMancantiError } from '../../../src/lib/xml/generator';
 import { buildCourtesyInvoice, buildPdfOptions } from '../../../src/lib/fatturaDocumento';
 import { safeFileComponent, writeExclusive } from '../documents';
 import { renderCourtesyPdf } from '../pdf';
@@ -19,7 +21,16 @@ export const generaFatturaCortesia = defineTool({
   readOnly: false,
   async handler(ctx, { userId, fatturaId, cartella, lingua }) {
     const doc = await documentoFattura(ctx, userId, fatturaId, cartella);
-    const pdf = await renderCourtesyPdf(buildCourtesyInvoice(doc.fattura, doc.cliente, doc.config), buildPdfOptions(doc.config, { locale: lingua }));
+    // Mantieni i requisiti del tool per i record precedenti, senza applicare al PDF i vincoli XSD.
+    if (!doc.fattura.cedente) {
+      const campi = (['codiceFiscale', 'nome', 'cognome', 'indirizzo', 'cap', 'comune'] as const)
+        .filter(k => !doc.config?.emittente?.[k] && !(doc.config?.emittente?.denominazione && (k === 'nome' || k === 'cognome')))
+        .map(k => ({ campo: `emittente.${k}`, messaggio: `${k} mancante` }));
+      if (!doc.config?.partitaIva) campi.unshift({ campo: 'partitaIva', messaggio: 'Partita IVA mancante' });
+      if (campi.length) throw new DatiEmittenteMancantiError(campi);
+    }
+    const config = doc.config ?? DEFAULT_CONFIG;
+    const pdf = await renderCourtesyPdf(buildCourtesyInvoice(doc.fattura, doc.cliente, config), buildPdfOptions(config, { locale: lingua }));
     const nome = `fattura-cortesia-${safeFileComponent(doc.fattura.numero || doc.fattura.id)}-${anno(doc.fattura.data)}`;
     const percorso = await writeExclusive(doc.dir, nome, 'pdf', pdf);
     const structured = { percorso, fallbackRighe: doc.fallbackRighe, avvisi: doc.avvisi };

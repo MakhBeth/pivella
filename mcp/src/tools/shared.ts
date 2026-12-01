@@ -7,7 +7,7 @@ import { z } from 'zod';
 
 import { MISC_CLIENT_ID, VACATION_CLIENT_ID, type Cliente, type Fattura, type WorkLog } from '../../../src/types';
 import { getWorkLogQuantita } from '../../../src/lib/utils/calculations';
-import { DatiEmittenteMancantiError } from '../../../src/lib/fatturaDocumento';
+import { DatiEmittenteMancantiError, SedeClienteNonValidaError } from '../../../src/lib/xml/generator';
 import { ProposalNotPendingError } from '../../../src/lib/sync/proposals';
 import { isIsoDate, MOTIVAZIONE_MAX_LENGTH, ProposalValidationError } from '../../../src/lib/sync/validate';
 import { DataSourceError, LIST_MAX_LIMIT, type DataSource, type ErrorCode, type Principal, type UserSnapshot } from '../datasource';
@@ -79,7 +79,7 @@ export function toToolError(err: unknown): ToolError {
   if (err instanceof DataSourceError) return { code: err.code, message: err.message, details: err.details };
   if (err instanceof ProposalValidationError) return { code: err.code, message: err.message, details: err.details };
   if (err instanceof ProposalNotPendingError) return { code: err.code, message: err.message, details: err.details };
-  if (err instanceof DatiEmittenteMancantiError) return { code: 'VALIDATION', message: err.message, details: { campi: err.campi } };
+  if (err instanceof DatiEmittenteMancantiError || err instanceof SedeClienteNonValidaError) return { code: 'VALIDATION', message: err.message, details: { campi: err.campi } };
   const ref = globalThis.crypto.randomUUID().slice(0, 8);
   const message = err instanceof Error ? err.message : String(err);
   console.error(`[pivella-mcp] errore interno ${ref}:`, err);
@@ -131,7 +131,7 @@ export function isIncassata(f: Fattura): boolean {
   return f.incassato !== false;
 }
 
-export type FatturaOut = Fattura & { clienteNome: string; incassata: boolean; dataIncassoEffettiva: string | null; haRighe: boolean };
+export type FatturaOut = Omit<Fattura, 'cedente' | 'riepilogoMonetarioXml'> & { clienteNome: string; incassata: boolean; dataIncassoEffettiva: string | null; haRighe: boolean };
 
 /**
  * Fattura come esce dai tool: nome cliente risolto e semantica di incasso
@@ -142,7 +142,8 @@ export type FatturaOut = Fattura & { clienteNome: string; incassata: boolean; da
  */
 export function decorateFattura(f: Fattura, resolve: (id: string) => string): FatturaOut {
   const incassata = isIncassata(f);
-  return { ...f, clienteNome: resolve(f.clienteId), incassata, dataIncassoEffettiva: incassata ? f.dataIncasso || f.data : null, haRighe: Boolean(f.righe?.length) };
+  const { cedente: _cedente, riepilogoMonetarioXml: _riepilogoMonetarioXml, ...datiPubblici } = f;
+  return { ...datiPubblici, clienteNome: resolve(f.clienteId), incassata, dataIncassoEffettiva: incassata ? f.dataIncasso || f.data : null, haRighe: Boolean(f.righe?.length) };
 }
 
 export function anno(date: string): number {

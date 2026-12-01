@@ -30,6 +30,7 @@ export const translations = {
     rounding: 'Arrotondamento',
     generatedBy: 'Fattura di cortesia generata con',
     vatNumber: 'P. IVA',
+    taxCode: 'Codice fiscale',
     telephone: 'tel:',
   },
   en: {
@@ -61,6 +62,7 @@ export const translations = {
     rounding: 'Rounding',
     generatedBy: 'Courtesy invoice generated with',
     vatNumber: 'VAT No.',
+    taxCode: 'Tax code',
     telephone: 'tel:',
   },
   de: {
@@ -92,6 +94,7 @@ export const translations = {
     rounding: 'Rundung',
     generatedBy: 'Höflichkeitsrechnung generiert mit',
     vatNumber: 'USt-IdNr.',
+    taxCode: 'Steuernummer',
     telephone: 'Tel:',
   },
 } as const;

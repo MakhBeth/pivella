@@ -5,6 +5,9 @@
  */
 import { MISC_CLIENT_ID, VACATION_CLIENT_ID, type Cliente, type Config, type Fattura, type FatturaRiga, type Scadenza, type TariffaCliente } from '../../types';
 import type { ProposalKind } from './schema';
+import { cedenteDaProfilo } from '../cedente';
+import { clienteXMLData, datiCedenteXML } from '../fatturaDocumento';
+import { problemiCedenteXML, problemiSedeXML } from '../xml/generator';
 import { isIsoDate } from '../utils/dateHelpers';
 import { validaStoricoTariffe } from '../utils/tariffe';
 
@@ -123,7 +126,7 @@ export function isSpecialClient(clienteId: string): boolean {
 }
 
 export function emittenteConfigurato(config: Config | null): boolean {
-  return Boolean(config?.emittente?.codiceFiscale && config?.partitaIva);
+  return problemiCedenteXML(datiCedenteXML(cedenteDaProfilo(config))).length === 0;
 }
 
 export function valuteDisponibili(config: Config | null): NonNullable<Config['valute']> {
@@ -263,7 +266,7 @@ function validateNuovoCliente(raw: unknown, c: Collector): NuovoClientePayload |
   const out: NuovoClientePayload = withoutUndefined({
     denominazione: denominazione!,
     partitaIva: inner.optionalString('partitaIva'),
-    nazione: inner.optionalString('nazione'),
+    nazione: inner.optionalString('nazione') ?? 'IT',
     indirizzo: inner.optionalString('indirizzo'),
     numeroCivico: inner.optionalString('numeroCivico'),
     cap: inner.optionalString('cap'),
@@ -322,7 +325,8 @@ export function validateFatturaRighe(raw: unknown): FatturaRigheCheck {
 
 function validateFattura(raw: Record<string, unknown>, ctx: ValidationContext): FatturaPayload {
   const c = new Collector(raw);
-  if (!emittenteConfigurato(ctx.config)) c.add('emittente', 'configura i dati emittente nelle Impostazioni');
+  const problemiEmittente = problemiCedenteXML(datiCedenteXML(cedenteDaProfilo(ctx.config)));
+  if (problemiEmittente.length) c.add('emittente', `correggi i dati del cedente nelle Impostazioni: ${problemiEmittente.map(p => p.messaggio).join('; ')}`);
 
   const clienteIdRaw = c.claim('clienteId');
   const nuovoClienteRaw = c.claim('nuovoCliente');
@@ -336,9 +340,14 @@ function validateFattura(raw: Record<string, unknown>, ctx: ValidationContext): 
     if (typeof clienteIdRaw !== 'string' || clienteIdRaw.length === 0) c.add('clienteId', 'obbligatorio');
     else if (isSpecialClient(clienteIdRaw)) c.add('clienteId', 'i clienti speciali non si fatturano');
     else if (!ctx.clienti.some((cl) => cl.id === clienteIdRaw)) c.add('clienteId', 'cliente inesistente per questo profilo');
-    else clienteId = clienteIdRaw;
+    else {
+      clienteId = clienteIdRaw;
+      const cliente = ctx.clienti.find(cl => cl.id === clienteId)!;
+      for (const p of problemiSedeXML(clienteXMLData(cliente, cliente.nome), 'cliente')) c.add(p.campo, `${p.messaggio}; correggi l’anagrafica del cliente`);
+    }
   } else {
     nuovoCliente = validateNuovoCliente(nuovoClienteRaw, c);
+    if (nuovoCliente) for (const p of problemiSedeXML(nuovoCliente, 'nuovoCliente')) c.add(p.campo, p.messaggio);
   }
 
   const data = c.requiredDate('data');

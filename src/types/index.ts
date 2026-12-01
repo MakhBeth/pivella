@@ -73,6 +73,18 @@ export interface Fattura extends SyncMeta {
   righe?: FatturaRiga[]; // Righe nella valuta originale; assenti nelle fatture salvate prima della 7.0
   dataCambio?: string; // Data del cambio BCE (YYYY-MM-DD), per rigenerare l'XML in valuta
   righeSource?: 'app' | 'xml'; // Da dove vengono le righe: app (modale o proposta) o XML importato
+  cedente?: CedenteSnapshot;
+  riepilogoMonetarioXml?: RiepilogoMonetarioXml;
+}
+
+/** Cifre del corpo XML, nella Divisa del documento, solo per il PDF di cortesia. */
+export interface RiepilogoMonetarioXml {
+  divisa: string;
+  totale?: number;
+  imponibile?: number;
+  imposta?: number;
+  arrotondamento?: number;
+  bollo?: number;
 }
 
 export interface WorkLog extends SyncMeta {
@@ -110,6 +122,7 @@ export interface Config extends SyncMeta {
   aliquotaOverride: number | null;
   nomeAttivita?: string;
   partitaIva?: string;
+  partitaIvaPaese?: string; // I profili precedenti usano IT, indipendentemente dalla sede.
   annoApertura: number;
   codiciAteco: string[];
   gestionePrevidenziale: GestionePrevidenziale;
@@ -168,8 +181,8 @@ export interface CourtesyInvoiceConfig {
   textColor: string;
 
   // Company info
-  companyName: string;
-  vatNumber: string;
+  companyName?: string;
+  vatNumber?: string;
   address?: string;
   city?: string;
   province?: string;
@@ -215,6 +228,9 @@ export interface CourtesyInvoiceDraft {
 // Configurazione emittente per fatture XML FatturaPA
 export interface EmittenteConfig {
   // Dati anagrafici
+  denominazione?: string;
+  telefono?: string;
+  email?: string;
   codiceFiscale: string;
   nome: string;
   cognome: string;
@@ -225,6 +241,39 @@ export interface EmittenteConfig {
   comune: string;
   provincia: string;
   nazione: string;
+}
+
+export interface CoordinatePagamento {
+  iban?: string;
+  bic?: string;
+  accountHolder?: string;
+  bank?: string;
+  sortCode?: string;
+  accountNumber?: string;
+  abi?: string;
+  cab?: string;
+  method?: string;
+}
+
+export type CondizioniPagamentoXml = 'TP01' | 'TP02' | 'TP03';
+
+export interface PagamentoSnapshot extends CoordinatePagamento {
+  coordinateNonVerificabili?: boolean;
+  condizioni?: CondizioniPagamentoXml;
+  amount?: number;
+  currency?: string;
+  dueDate?: string;
+}
+
+export interface CedenteSnapshot {
+  source: 'profilo' | 'xml';
+  emittente: Partial<EmittenteConfig>;
+  partitaIva?: string;
+  partitaIvaPaese?: string;
+  partitaIvaNonVerificabile?: boolean;
+  regimeFiscale?: string;
+  ibanSoloCortesia?: boolean;
+  pagamenti?: PagamentoSnapshot[];
 }
 
 // Riga di una fattura: importi nella valuta originale della fattura

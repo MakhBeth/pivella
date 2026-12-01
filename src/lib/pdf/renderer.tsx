@@ -160,8 +160,11 @@ const GeneratePDF = (invoice: Invoice, options: PDFOptions) => {
         </Text>
         {company.vat ? (
           <Text style={styles.companyLine}>
-            {t.vatNumber}: {company.vat}
+            {t.vatNumber}: {company.vatCountry && company.vatCountry !== 'IT' ? `${company.vatCountry} ` : ''}{company.vat}
           </Text>
+        ) : null}
+        {company.taxCode ? (
+          <Text style={styles.companyLine}>{t.taxCode}: {company.taxCode}</Text>
         ) : null}
         {office && (
           <React.Fragment>
@@ -235,7 +238,7 @@ const GeneratePDF = (invoice: Invoice, options: PDFOptions) => {
         {currencySymbol(currency)}
       </Text>
       <Text style={[styles.line, compatta ? lineCompatta : {}, styles.numbers, tableFormat[5]]}>
-        {line.tax}%
+        {line.tax === undefined ? null : `${line.tax}%`}
       </Text>
     </View>
   );
@@ -269,7 +272,7 @@ const GeneratePDF = (invoice: Invoice, options: PDFOptions) => {
     payment: Payment;
     currency: string;
   }): React.ReactElement => (
-    <View style={{ color: colors.lighterText }}>
+    <View wrap={false} style={{ color: colors.lighterText }}>
       {payment.method && (
         <View>
           <Text>
@@ -301,6 +304,8 @@ const GeneratePDF = (invoice: Invoice, options: PDFOptions) => {
           <Text>BIC/SWIFT: {payment.bic}</Text>
         </View>
       )}
+      {payment.abi && <Text>ABI: {payment.abi}</Text>}
+      {payment.cab && <Text>CAB: {payment.cab}</Text>}
       {payment.sortCode && (
         <View>
           <Text>Sort code: {payment.sortCode}</Text>
@@ -325,12 +330,12 @@ const GeneratePDF = (invoice: Invoice, options: PDFOptions) => {
           </Text>
         </View>
       )}
-      <View>
+      {payment.amount !== undefined && Number.isFinite(payment.amount) && (
         <Text>
           {t.amount}: {payment.amount.toLocaleString(locale)}
           {currency}
         </Text>
-      </View>
+      )}
     </View>
   );
 
@@ -485,7 +490,7 @@ const GeneratePDF = (invoice: Invoice, options: PDFOptions) => {
               </View>
             )}
             <View
-              wrap={false}
+              wrap={Boolean(installment.otherPayments?.length)}
               style={{
                 flexDirection: 'row',
                 alignItems: 'flex-end',
@@ -510,10 +515,14 @@ const GeneratePDF = (invoice: Invoice, options: PDFOptions) => {
                     <Text style={[styles.title, { marginTop: 10 }]}>
                       {t.paymentDetails}
                     </Text>
-                    <PaymentView
-                      payment={installment.payment}
-                      currency={currencySymbol(installment.currency)}
-                    />
+                    {[installment.payment, ...(installment.otherPayments ?? [])].map((payment, index) => (
+                      <View key={index} style={{ marginTop: index ? 8 : 0 }}>
+                        <PaymentView
+                          payment={payment}
+                          currency={payment.currency && payment.currency !== installment.currency ? ` ${payment.currency}` : currencySymbol(installment.currency)}
+                        />
+                      </View>
+                    ))}
                   </React.Fragment>
                 )}
               </View>

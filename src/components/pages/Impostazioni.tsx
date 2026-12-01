@@ -1,10 +1,12 @@
 import '../shared/Previdenza.css';
 import { CassaHelp, CassaLink } from '../shared/CassaHelp';
 import { InpsControls } from '../shared/InpsControls';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, Upload, Database, Plus, X, Edit, Trash2, Users, Palette, Building, FolderSync, RefreshCw, FolderOpen, AlertCircle, AlertTriangle, FileArchive, UserCircle, Coins, ChevronUp, ChevronDown, BookOpen } from '../shared/icons';
 import { useApp } from '../../context/AppContext';
 import type { CassaOrdinisticaId, Cliente, DeduzioneInpsModalita, EmittenteConfig, User, ValutaConfig } from '../../types';
+import { denominazioneLegacy, paeseIvaProfilo, recapitiEmittente } from '../../lib/cedente';
+import { getHashParam } from '../../hooks/useRoute';
 import { getDeduzioneInpsModalita } from '../../lib/utils/deduzioneInps';
 import { getCassaAmounts, calcolaCoefficienteMedioAteco, getAliquotaImpostaSostitutiva } from '../../lib/utils/forfettario';
 import { CASSE_ORDINISTICHE, GESTIONI_PREVIDENZIALI } from '../../lib/constants/fiscali';
@@ -215,6 +217,13 @@ export function Impostazioni({ setShowModal, setEditingCliente, handleExport }: 
     }
   };
 
+  const recapiti = recapitiEmittente(config);
+  const nomeLegacy = denominazioneLegacy(config);
+  const titoloEmittente = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (getHashParam('sezione') === 'emittente') titoloEmittente.current?.focus();
+  }, []);
+
   return (
     <>
       <div className="page-header">
@@ -396,7 +405,7 @@ export function Impostazioni({ setShowModal, setEditingCliente, handleExport }: 
         <div className="grid-2">
           <div className="input-group">
             <label className="input-label" htmlFor="partita-iva">Partita IVA</label>
-            <input type="text" id="partita-iva" className="input-field" value={config.partitaIva} onChange={(e) => setConfig({ ...config, partitaIva: e.target.value })} placeholder="12345678901" maxLength={11} style={{ fontFamily: 'Space Mono' }} />
+            <input type="text" id="partita-iva" className="input-field" value={config.partitaIva} onChange={(e) => setConfig({ ...config, partitaIva: e.target.value })} placeholder="12345678901" maxLength={paeseIvaProfilo(config) === 'IT' ? 11 : 28} style={{ fontFamily: 'Space Mono' }} />
           </div>
           <div className="input-group">
             <label className="input-label" htmlFor="iban">IBAN</label>
@@ -595,7 +604,39 @@ export function Impostazioni({ setShowModal, setEditingCliente, handleExport }: 
 
       {/* Dati Emittente per fatture XML */}
       <div className="card">
-        <h2 className="card-title">Dati Emittente (per fatture XML)</h2>
+        <h2 className="card-title" ref={titoloEmittente} tabIndex={-1}>Dati Emittente</h2>
+        <div className="grid-2">
+          <div className="input-group">
+            <label className="input-label" htmlFor="emittente-denominazione">Denominazione (facoltativa)</label>
+            <input type="text" id="emittente-denominazione" className="input-field" autoComplete="organization"
+              maxLength={80} value={config.emittente?.denominazione ?? ''} aria-describedby="emittente-denominazione-hint"
+              onChange={(e) => setConfig({ ...config, emittente: { ...config.emittente, denominazione: e.target.value } as EmittenteConfig })} />
+            <small id="emittente-denominazione-hint">
+              Se non inserisci la denominazione, l’XML usa nome e cognome.
+              {nomeLegacy && <> Denominazione di cortesia precedente: <strong>{nomeLegacy}</strong>.</>}
+            </small>
+          </div>
+          <div className="input-group">
+            <label className="input-label" htmlFor="emittente-paese-iva">Paese della P. IVA</label>
+            <input type="text" id="emittente-paese-iva" className="input-field" maxLength={2}
+              value={paeseIvaProfilo(config)} onChange={(e) => setConfig({ ...config, partitaIvaPaese: e.target.value.toUpperCase() })} />
+          </div>
+        </div>
+
+        <div className="grid-2">
+          <div className="input-group">
+            <label className="input-label" htmlFor="emittente-telefono">Telefono (facoltativo)</label>
+            <input type="tel" id="emittente-telefono" className="input-field" autoComplete="tel" maxLength={12}
+              value={recapiti.telefono ?? ''}
+              onChange={(e) => setConfig({ ...config, emittente: { ...config.emittente, telefono: e.target.value } as EmittenteConfig })} />
+          </div>
+          <div className="input-group">
+            <label className="input-label" htmlFor="emittente-email">Email (facoltativa)</label>
+            <input type="email" id="emittente-email" className="input-field" autoComplete="email" maxLength={256}
+              value={recapiti.email ?? ''}
+              onChange={(e) => setConfig({ ...config, emittente: { ...config.emittente, email: e.target.value } as EmittenteConfig })} />
+          </div>
+        </div>
 
         <div className="input-group">
           <label className="input-label" htmlFor="emittente-cf">Codice Fiscale</label>
@@ -620,6 +661,7 @@ export function Impostazioni({ setShowModal, setEditingCliente, handleExport }: 
             <input
               type="text"
               id="emittente-nome"
+              autoComplete="given-name"
               className="input-field"
               value={config.emittente?.nome || ''}
               onChange={(e) => setConfig({
@@ -634,6 +676,7 @@ export function Impostazioni({ setShowModal, setEditingCliente, handleExport }: 
             <input
               type="text"
               id="emittente-cognome"
+              autoComplete="family-name"
               className="input-field"
               value={config.emittente?.cognome || ''}
               onChange={(e) => setConfig({
@@ -651,6 +694,7 @@ export function Impostazioni({ setShowModal, setEditingCliente, handleExport }: 
             <input
               type="text"
               id="emittente-indirizzo"
+              autoComplete="address-line1"
               className="input-field"
               value={config.emittente?.indirizzo || ''}
               onChange={(e) => setConfig({
@@ -676,12 +720,13 @@ export function Impostazioni({ setShowModal, setEditingCliente, handleExport }: 
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '100px 1fr 80px', gap: 12 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(100px, 1fr))', gap: 12 }}>
           <div className="input-group">
             <label className="input-label" htmlFor="emittente-cap">CAP</label>
             <input
               type="text"
               id="emittente-cap"
+              autoComplete="postal-code"
               className="input-field"
               value={config.emittente?.cap || ''}
               onChange={(e) => setConfig({
@@ -697,6 +742,7 @@ export function Impostazioni({ setShowModal, setEditingCliente, handleExport }: 
             <input
               type="text"
               id="emittente-comune"
+              autoComplete="address-level2"
               className="input-field"
               value={config.emittente?.comune || ''}
               onChange={(e) => setConfig({
@@ -711,6 +757,7 @@ export function Impostazioni({ setShowModal, setEditingCliente, handleExport }: 
             <input
               type="text"
               id="emittente-provincia"
+              autoComplete="address-level1"
               className="input-field"
               value={config.emittente?.provincia || ''}
               onChange={(e) => setConfig({
@@ -720,6 +767,12 @@ export function Impostazioni({ setShowModal, setEditingCliente, handleExport }: 
               placeholder="RM"
               maxLength={2}
             />
+          </div>
+          <div className="input-group">
+            <label className="input-label" htmlFor="emittente-nazione">Nazione della sede</label>
+            <input type="text" id="emittente-nazione" className="input-field" autoComplete="country" maxLength={2}
+              value={config.emittente?.nazione ?? 'IT'}
+              onChange={(e) => setConfig({ ...config, emittente: { ...config.emittente, nazione: e.target.value.toUpperCase() } as EmittenteConfig })} />
           </div>
         </div>
       </div>

@@ -16,7 +16,7 @@ const config: Config = {
   valute: [{ codice: 'EUR', simbolo: '€' }, { codice: 'GBP', simbolo: '£' }],
   emittente: { codiceFiscale: 'RSSMRA80A01H501U', nome: 'Mario', cognome: 'Rossi', indirizzo: 'Via', numeroCivico: '1', cap: '00100', comune: 'Roma', provincia: 'RM', nazione: 'IT' },
 };
-const clienti: Cliente[] = [{ id: 'c1', userId: 'u1', nome: 'Acme' }];
+const clienti: Cliente[] = [{ id: 'c1', userId: 'u1', nome: 'Acme', indirizzo: 'Via Milano', cap: '20100', comune: 'Milano', nazione: 'IT' }];
 const fatture: Fattura[] = [
   { id: 'f1', userId: 'u1', clienteId: 'c1', clienteNome: 'Acme', numero: '01', data: '2026-01-10', importo: 100 },
   { id: 'f2', userId: 'u1', clienteId: 'c1', clienteNome: 'Acme', numero: '07', data: '2026-03-10', importo: 500, incassato: false },
@@ -83,7 +83,7 @@ test('planProposal fattura assigns the number for the year of the invoice and bu
   const plan = planProposal(proposal('fattura', { clienteId: 'c1', data: '2027-01-05', righe, valuta: 'EUR' }), ctx);
   assert.deepEqual(plan.puts, [{
     store: 'fatture',
-    record: { id: 'id_1', userId: 'u1', numero: '01', importo: 1000, data: '2027-01-05', dataIncasso: '2027-01-05', clienteId: 'c1', clienteNome: 'Acme', duplicateKey: '01-2027-01-05-1000', valuta: 'EUR', valutaSimbolo: '€', righe, righeSource: 'app' },
+    record: { id: 'id_1', userId: 'u1', numero: '01', importo: 1000, data: '2027-01-05', dataIncasso: '2027-01-05', clienteId: 'c1', clienteNome: 'Acme', duplicateKey: '01-2027-01-05-1000', valuta: 'EUR', valutaSimbolo: '€', righe, righeSource: 'app', cedente: { source: 'profilo', partitaIva: config.partitaIva, partitaIvaPaese: 'IT', emittente: config.emittente, pagamenti: undefined } },
   }]);
   assert.deepEqual(plan.result, { recordId: 'id_1', numero: '01' });
 });
@@ -118,9 +118,9 @@ test('planProposal fattura in a foreign currency stores EUR importo, importoValu
 test('planProposal fattura with nuovoCliente creates the client first and links the invoice to it', () => {
   counter = 0;
   const righe = [{ descrizione: 'Consulenza', quantita: 1, prezzoUnitario: 100 }];
-  const plan = planProposal(proposal('fattura', { nuovoCliente: { denominazione: 'Nuova Srl', partitaIva: '123', comune: 'Roma' }, data: '2026-09-10', righe }), ctx);
+  const plan = planProposal(proposal('fattura', { nuovoCliente: { denominazione: 'Nuova Srl', partitaIva: '123', indirizzo: 'Via Roma', cap: '00100', comune: 'Roma', nazione: 'IT' }, data: '2026-09-10', righe }), ctx);
   assert.equal(plan.puts.length, 2);
-  assert.deepEqual(plan.puts[0], { store: 'clienti', record: { id: 'id_1', userId: 'u1', nome: 'Nuova Srl', piva: '123', comune: 'Roma', nazione: 'IT' } });
+  assert.deepEqual(plan.puts[0], { store: 'clienti', record: { id: 'id_1', userId: 'u1', nome: 'Nuova Srl', piva: '123', indirizzo: 'Via Roma', cap: '00100', comune: 'Roma', nazione: 'IT' } });
   const record = plan.puts[1].record as Fattura;
   assert.equal(record.clienteId, 'id_1');
   assert.equal(record.clienteNome, 'Nuova Srl');

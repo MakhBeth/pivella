@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { Config } from '../types';
+import { useProfiloAttivo } from './useProfiloAttivo';
 import { DEFAULT_CONFIG } from '../lib/constants/fiscali';
 import { canonicalJson, compareInstants } from '../lib/sync/schema';
 import type { IndexedDBManager } from '../lib/db/IndexedDBManager';
@@ -11,18 +12,21 @@ export function useConfig(dbManager: IndexedDBManager, dbReady: boolean, current
     userId: currentUserId || ''
   });
 
+  const profiloAttivo = useProfiloAttivo(currentUserId);
   const persistedRef = useRef<{ json: string; updatedAt?: string } | null>(null);
   const configRef = useRef(config);
   configRef.current = config;
 
   // Load config from DB when user changes
   useEffect(() => {
-    if (!dbReady || !currentUserId) return;
+    const profilo = profiloAttivo.current;
+    if (!dbReady || !currentUserId || !profilo || profilo.userId !== currentUserId) return;
 
     const loadConfig = async () => {
       try {
         const configId = `config_${currentUserId}`;
         const savedConfig = await dbManager.get('config', configId);
+        if (profilo.signal.aborted) return;
         if (savedConfig) {
           applyPersistedConfig(savedConfig);
         } else {
@@ -40,7 +44,7 @@ export function useConfig(dbManager: IndexedDBManager, dbReady: boolean, current
       }
     };
     loadConfig();
-  }, [dbManager, dbReady, currentUserId]);
+  }, [dbManager, dbReady, currentUserId, profiloAttivo]);
 
   /**
    * Config già presente nel database (caricamento, merge, ripristino): viene

@@ -79,3 +79,14 @@ export function isIsoDate(value: unknown): value is string {
   const ms = Date.parse(`${value}T00:00:00Z`);
   return !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 10) === value;
 }
+
+/** Giorno FatturaPA normalizzato: xs:date non ammette l’anno zero. */
+export function isDataXmlNormalizzata(value: unknown): value is string {
+  return isIsoDate(value) && !value.startsWith('0000-');
+}
+
+/** xs:date: conserva il giorno scritto nel documento, senza convertirlo fra fusi. */
+export function normalizzaDataXml(testo: string | null | undefined): string | undefined {
+  const giorno = /^(\d{4}-\d{2}-\d{2})(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))?$/.exec(testo ?? '')?.[1];
+  return isDataXmlNormalizzata(giorno) ? giorno : undefined;
+}

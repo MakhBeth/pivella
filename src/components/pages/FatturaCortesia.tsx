@@ -1,17 +1,23 @@
 import { useState, useRef, useMemo, useEffect } from 'react';
 import { Upload, Download, FileText, ChevronDown, ChevronUp, Plus, Trash2, X, AlertTriangle } from '../shared/icons';
+import { useProfiloAttivo } from '../../hooks/useProfiloAttivo';
 import { useApp } from '../../context/AppContext';
 import { parseXmlToInvoice } from '../../lib/pdf/xmlParser';
 import { paymentMethods } from '../../lib/pdf/translations';
-import { buildCourtesyInvoice, buildPdfOptions, completaCoordinate, righeOrFallback } from '../../lib/fatturaDocumento';
+import { formatDate, parseDateLocal } from '../../lib/utils/dateHelpers';
+import { buildCourtesyInvoice, buildPdfOptions, completaCedenteCortesia, righeOrFallback } from '../../lib/fatturaDocumento';
 import { saveAs } from 'file-saver';
 import type { Invoice, PDFOptions, Line } from '../../lib/pdf/types';
 import type { ValutaConfig } from '../../types';
 
-let cortesiaRequest: string | null = null;
-/** Chiede alla pagina di aprirsi con questa fattura salvata (stesso idioma di goToProposte). */
-export function requestCortesiaFor(fatturaId: string): void { cortesiaRequest = fatturaId; }
-export function takeCortesiaRequest(): string | null { const id = cortesiaRequest; cortesiaRequest = null; return id; }
+let cortesiaRequest: { userId: string; fatturaId: string } | null = null;
+/** Chiede alla pagina di aprirsi con questa fattura del profilo di partenza. */
+export function requestCortesiaFor(userId: string, fatturaId: string): void { cortesiaRequest = { userId, fatturaId }; }
+function takeCortesiaRequest(userId: string): string | undefined {
+  const richiesta = cortesiaRequest;
+  cortesiaRequest = null;
+  return richiesta?.userId === userId ? richiesta.fatturaId : undefined;
+}
 
 // WCAG contrast ratio utilities
 function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
@@ -79,6 +85,7 @@ const MIN_CONTRAST_RATIO = 4.5; // WCAG AA for normal text
 
 export function FatturaCortesia() {
   const { config, setConfig, showToast, fatture, clienti } = useApp();
+  const profiloAttivo = useProfiloAttivo(config.userId);
   const valute: ValutaConfig[] = config.valute?.length ? config.valute : [{ codice: 'EUR', simbolo: '€' }];
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -124,7 +131,7 @@ export function FatturaCortesia() {
   };
 
   useEffect(() => {
-    const id = takeCortesiaRequest();
+    const id = takeCortesiaRequest(config.userId);
     if (id) caricaFatturaSalvata(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -133,9 +140,6 @@ export function FatturaCortesia() {
     setConfig({
       ...config,
       courtesyInvoice: {
-        companyName: config.courtesyInvoice?.companyName || '',
-        vatNumber: config.courtesyInvoice?.vatNumber || '',
-        country: config.courtesyInvoice?.country || 'IT',
         defaultServices: config.courtesyInvoice?.defaultServices || [],
         ...config.courtesyInvoice,
         primaryColor,
@@ -176,6 +180,8 @@ export function FatturaCortesia() {
   };
 
   const processFile = async (file: File) => {
+    const signal = profiloAttivo.current?.signal;
+    if (!signal) return;
     if (!file.name.toLowerCase().endsWith('.xml')) {
       showToast('Seleziona un file XML', 'error');
       return;
@@ -187,8 +193,10 @@ export function FatturaCortesia() {
 
     try {
       const text = await file.text();
-      setParsedInvoice(completaCoordinate(parseXmlToInvoice(text), config));
+      if (signal.aborted) return;
+      setParsedInvoice(completaCedenteCortesia(parseXmlToInvoice(text), config));
     } catch (error: unknown) {
+      if (signal.aborted) return;
       const message = error instanceof Error ? error.message : 'Errore parsing XML';
       showToast(message, 'error');
       setParsedInvoice(null);
@@ -225,6 +233,8 @@ export function FatturaCortesia() {
   };
 
   const handleGenerate = async () => {
+    const signal = profiloAttivo.current?.signal;
+    if (!signal) return;
     if (!parsedInvoice) {
       showToast('Scegli una fattura salvata o carica un XML', 'error');
       return;
@@ -249,16 +259,18 @@ export function FatturaCortesia() {
 
       const pdfDoc = GeneratePDF(parsedInvoice, options);
       const blob = await pdf(pdfDoc).toBlob();
+      if (signal.aborted) return;
 
       const filename = `fattura-cortesia-${parsedInvoice.installments[0]?.number || 'new'}.pdf`;
       saveAs(blob, filename.replace(/\//g, '-'));
 
       showToast('PDF generato!', 'success');
     } catch (error: unknown) {
+      if (signal.aborted) return;
       const message = error instanceof Error ? error.message : 'Errore generazione PDF';
       showToast(message, 'error');
     } finally {
-      setIsGenerating(false);
+      if (!signal.aborted) setIsGenerating(false);
     }
   };
 
@@ -707,15 +719,11 @@ function InvoiceEditorContent({
 
   const updatePayment = (updates: Partial<NonNullable<typeof inst.payment>>) => {
     updateInstallment({
-      payment: { ...inst.payment, amount: inst.payment?.amount || 0, ...updates },
+      payment: { ...inst.payment, ...updates },
     });
   };
 
-  const formatDate = (date: Date | undefined): string => {
-    if (!date) return '';
-    const d = new Date(date);
-    return d.toISOString().split('T')[0];
-  };
+  const dataCampo = (date: Date | undefined): string => date && Number.isFinite(date.getTime()) ? formatDate(date) : '';
 
   return (
     <>
@@ -723,21 +731,33 @@ function InvoiceEditorContent({
       <CollapsibleSection title="Fornitore (Cedente/Prestatore)" defaultOpen={false}>
         <div className="grid-2">
           <div className="input-group">
-            <label className="input-label">Ragione Sociale</label>
+            <label className="input-label" htmlFor="cortesia-nome-cedente">Denominazione o nome e cognome</label>
             <input
               type="text"
+              id="cortesia-nome-cedente"
               className="input-field"
               value={invoice.invoicer.name || ''}
               onChange={(e) => updateInvoicer({ name: e.target.value })}
             />
           </div>
           <div className="input-group">
-            <label className="input-label">P.IVA / CF</label>
+            <label className="input-label" htmlFor="cortesia-piva-cedente">P. IVA</label>
             <input
               type="text"
+              id="cortesia-piva-cedente"
               className="input-field"
-              value={invoice.invoicer.vat || ''}
+              value={invoice.invoicer.vat}
               onChange={(e) => updateInvoicer({ vat: e.target.value })}
+            />
+          </div>
+          <div className="input-group">
+            <label className="input-label" htmlFor="cortesia-cf-cedente">Codice fiscale</label>
+            <input
+              id="cortesia-cf-cedente"
+              type="text"
+              className="input-field"
+              value={invoice.invoicer.taxCode ?? ''}
+              onChange={(e) => updateInvoicer({ taxCode: e.target.value })}
             />
           </div>
         </div>
@@ -834,9 +854,10 @@ function InvoiceEditorContent({
       <CollapsibleSection title="Cliente (Cessionario/Committente)" defaultOpen={false}>
         <div className="grid-2">
           <div className="input-group">
-            <label className="input-label">Ragione Sociale</label>
+            <label className="input-label" htmlFor="cortesia-nome-cliente">Denominazione o nome e cognome</label>
             <input
               type="text"
+              id="cortesia-nome-cliente"
               className="input-field"
               value={invoice.invoicee.name || ''}
               onChange={(e) => updateInvoicee({ name: e.target.value })}
@@ -936,8 +957,8 @@ function InvoiceEditorContent({
             <input
               type="date"
               className="input-field"
-              value={formatDate(inst.issueDate)}
-              onChange={(e) => updateInstallment({ issueDate: new Date(e.target.value) })}
+              value={dataCampo(inst.issueDate)}
+              onChange={(e) => updateInstallment({ issueDate: parseDateLocal(e.target.value) })}
             />
           </div>
         </div>
@@ -1094,8 +1115,8 @@ function InvoiceEditorContent({
             <input
               type="date"
               className="input-field"
-              value={formatDate(inst.payment?.regularPaymentDate)}
-              onChange={(e) => updatePayment({ regularPaymentDate: e.target.value ? new Date(e.target.value) : undefined })}
+              value={dataCampo(inst.payment?.regularPaymentDate)}
+              onChange={(e) => updatePayment({ regularPaymentDate: e.target.value ? parseDateLocal(e.target.value) : undefined })}
             />
           </div>
         </div>
