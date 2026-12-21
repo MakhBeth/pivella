@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+  "skills": [
+    {
+      "name": "pivella",
+      "type": "skill-md",
+      "description": "Read and draft data in Pivella, the free open source web app for Italian freelancers in regime forfettario: invoices, cash-ins, work days, tax deadlines, tax and INPS estimates. Works locally through the pivella-mcp server or WebMCP in the browser; every change is a proposal the user confirms in the app.",
+      "url": "/.well-known/agent-skills/pivella/SKILL.md",
+      "digest": "sha256:dfeb2b3c3dbad18e593f8b19b50617d42f3610069f0952f741d2569d7832d482"
+    }
+  ]
+}

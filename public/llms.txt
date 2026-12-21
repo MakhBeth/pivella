@@ -1,0 +1,25 @@
+# Pivella
+
+> App web gratuita e open source per gestire la partita IVA in regime forfettario: fatture, incassi, scadenze fiscali e stima di tasse e contributi INPS. Funziona nel browser e i dati restano sul computer di chi la usa.
+
+Pivella non ha account né server: i dati vivono nel browser (IndexedDB) e, se l'utente lo sceglie, in una cartella di sincronizzazione sul suo computer. Non esiste un'API remota da interrogare. Un assistente AI può lavorare sui dati solo in locale, con il server MCP `pivella-mcp` o con WebMCP nel browser, e solo proponendo modifiche che l'utente conferma nell'app.
+
+## App
+
+- [Pivella](https://pivella.it/): dashboard con fatturato, soglia degli 85.000 euro e stima di imposta sostitutiva e contributi INPS
+- [Fatture](https://pivella.it/#/fatture): fatture, date di incasso e import dall'XML della fattura elettronica
+- [Fattura di cortesia](https://pivella.it/#/fattura-cortesia): PDF di cortesia da inviare al cliente
+- [Calendario](https://pivella.it/#/calendario): giornate lavorate per cliente
+- [Scadenze](https://pivella.it/#/scadenze): scadenze fiscali, acconti e saldi
+- [Simulatore](https://pivella.it/#/simulatore): simulazione di tasse e contributi al variare del fatturato
+- [Guida](https://pivella.it/#/guida): cosa fa ogni sezione dell'app
+
+## Assistenti AI
+
+- [Skill per agenti](https://pivella.it/.well-known/agent-skills/pivella/SKILL.md): come collegare un assistente ai dati di Pivella e quali strumenti usare
+- [Server MCP locale](https://github.com/MakhBeth/pivella/blob/main/mcp/README.md): installazione e uso di `pivella-mcp` con Claude, Codex, Cursor e altri client MCP
+- [pivella-mcp su npm](https://www.npmjs.com/package/pivella-mcp): il pacchetto del server MCP
+
+## Codice
+
+- [Sorgente su GitHub](https://github.com/MakhBeth/pivella): licenza MIT

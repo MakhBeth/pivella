@@ -76,3 +76,41 @@ export function registerBrowserTools(model: ModelContext, ctx: ToolContext, onPr
   })();
   return { ready, cleanup };
 }
+
+/**
+ * Strumento sempre registrato, anche con l’assistente disattivato: non legge alcun dato.
+ * Serve a far capire a un assistente che Pivella supporta WebMCP e come attivare gli strumenti sui dati.
+ */
+export function registerInfoTool(model: ModelContext, attivi: () => boolean) {
+  const controller = new AbortController();
+  const legacy = typeof model.unregisterTool === 'function';
+  let registered = false;
+  const tool: BrowserTool = {
+    name: 'get_pivella_info',
+    title: 'Informazioni su Pivella',
+    description: 'Spiega cos’è Pivella e se gli strumenti sui dati dell’utente sono attivi. Non restituisce dati dell’utente. Se sono disattivati indica come attivarli.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, untrustedContentHint: false },
+    execute: async () => {
+      const on = attivi();
+      return {
+        app: 'Pivella',
+        descrizione: 'App gratuita e open source per la partita IVA in regime forfettario: fatture, incassi, scadenze e stima di tasse e contributi INPS. I dati restano nel browser dell’utente.',
+        strumentiDatiAttivi: on,
+        messaggio: on
+          ? `Gli strumenti sui dati sono attivi per il profilo selezionato: ${tools.map(t => t.name).join(', ')}.`
+          : 'Gli strumenti sui dati sono disattivati. Chiedi all’utente di attivarli in Impostazioni > Assistente nel browser, con un profilo selezionato.',
+      };
+    },
+  };
+  const ready = (async () => {
+    await (legacy ? model.registerTool(tool) : model.registerTool(tool, { signal: controller.signal }));
+    registered = true;
+  })();
+  const cleanup = () => {
+    controller.abort();
+    if (legacy && registered) model.unregisterTool!(tool.name);
+    registered = false;
+  };
+  return { ready, cleanup };
+}

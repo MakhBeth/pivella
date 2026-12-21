@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { IndexedDBManager } from '../lib/db/IndexedDBManager';
 import type { Proposal } from '../lib/sync/schema';
 import { BrowserDataSource } from '../lib/webmcp/browserDataSource';
-import { getModelContext, registerBrowserTools } from '../lib/webmcp/register';
+import { getModelContext, registerBrowserTools, registerInfoTool } from '../lib/webmcp/register';
 
 const ENABLED_KEY = 'pivella-webmcp-enabled';
 export type WebMcpStatus = 'unsupported' | 'disabled' | 'starting' | 'active' | 'error';
@@ -50,6 +50,17 @@ export function useWebMcp(db: IndexedDBManager, ready: boolean, userId: string |
     const timer = setInterval(refresh, 60_000);
     return () => { window.removeEventListener('focus', refresh); clearInterval(timer); };
   }, [reload, userId]);
+
+  const liveStatus = useRef(status);
+  liveStatus.current = status;
+  useEffect(() => {
+    const model = getModelContext();
+    if (!model) return;
+    const info = registerInfoTool(model, () => liveStatus.current === 'active');
+    // Solo informativo: se il browser lo rifiuta, l'app funziona uguale.
+    info.ready.catch(() => {});
+    return info.cleanup;
+  }, []);
 
   useEffect(() => {
     const model = getModelContext();
